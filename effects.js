@@ -14,6 +14,40 @@ function plumeTexture(){
 }
 export function createEffects(scene,ground){
  const map=plumeTexture(),particles=[],wrecks=[];
+ const waves=[],fireballs=[];
+ const ring=new T.RingGeometry(.80,1,72);
+ const globe=new T.IcosahedronGeometry(1,2);
+ function wave(p,radius,duration){
+  const material=new T.MeshBasicMaterial({color:0xffe3ab,transparent:true,opacity:.58,side:T.DoubleSide,depthWrite:false});
+  const obj=new T.Mesh(ring,material);
+  obj.position.set(p.x,ground(p.z)+.16,p.z);
+  const slope=(ground(p.z+.1)-ground(p.z-.1))/.2;
+  obj.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),new T.Vector3(0,1,-slope).normalize());
+  obj.scale.setScalar(.3);scene.add(obj);waves.push({obj,age:0,radius,duration});
+ }
+ function fireball(p,radius,duration){
+  const material=new T.ShaderMaterial({
+   uniforms:{age:{value:0}},transparent:true,depthWrite:false,
+   vertexShader:`varying vec3 n; void main(){n=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+   fragmentShader:`uniform float age;varying vec3 n;void main(){
+    vec3 q=normalize(n);float folds=sin(q.x*11.+sin(q.y*8.+age*5.))*cos(q.z*9.-age*6.);
+    float heat=clamp(.82-age*.82+folds*.25,0.,1.);
+    vec3 color=mix(vec3(.28,.048,.012),vec3(1.,.31,.025),smoothstep(.05,.55,heat));
+    color=mix(color,vec3(1.,.94,.62),smoothstep(.48,.93,heat));
+    gl_FragColor=vec4(color,1.-smoothstep(.48,1.,age));
+    #include <colorspace_fragment>
+   }`
+  });
+  const obj=new T.Mesh(globe,material);obj.position.copy(p);obj.scale.setScalar(.12);scene.add(obj);
+  fireballs.push({obj,radius,duration,age:0});
+ }
+ function advance(list,dt,draw){
+  for(let i=list.length-1;i>=0;i--){
+   const fx=list[i];fx.age+=dt;
+   if(fx.age>=fx.duration){scene.remove(fx.obj);fx.obj.material.dispose();list.splice(i,1);continue}
+   draw(fx,fx.age/fx.duration);
+  }
+ }
  const fragment=new T.IcosahedronGeometry(.12,0);
  const metal=new T.MeshStandardMaterial({color:0x453e37,roughness:.77,metalness:.45});
  const soot=new T.MeshStandardMaterial({color:0x282827,roughness:.94});
@@ -24,6 +58,14 @@ export function createEffects(scene,ground){
  }
  function impact(p,large=false){
   const strength=large?2.8:1;
+  fireball(p,large?2.75:1.15,large?.90:.46);
+  wave(p,large?6.2:2.65,large?.84:.43);
+  if(large){
+   for(let i=0;i<4;i++){
+    const offset=new T.Vector3(Math.cos(i*1.7)*1.15,.6+i*.36,Math.sin(i*1.7)*.92);
+    fireball(p.clone().add(offset),1.25+i*.17,.74+i*.09);
+   }
+  }
   for(let i=0;i<(large?23:9);i++){
    const vel=new T.Vector3(Math.random()-.5,Math.random()*.8+.12,Math.random()-.5).multiplyScalar(3.3*strength);
    puff(p,vel,.55*strength,1.1+Math.random(),i%3?0x625950:0xa18a72);
@@ -41,6 +83,8 @@ export function createEffects(scene,ground){
   impact(p,true);wrecks.push({p,time:0});
  }
  function blast(p,dir){
+  wave(p,6.8,.63);
+  fireball(p.clone().addScaledVector(dir,.45),.8,.16);
   puff(p,dir.clone().multiplyScalar(5),1.35,.09,0xffe8ac,true);
   for(let i=0;i<5;i++){
    const vel=dir.clone().multiplyScalar(1.6+Math.random()*2.2);
@@ -54,16 +98,24 @@ export function createEffects(scene,ground){
    const start=p.clone().addScaledVector(ray,.3);
    start.y=ground(start.z)+.12;
    const lateral=1-Math.abs(ray.dot(dir));
-   const speed=(3.8+4*lateral)*( .85+Math.random()*.3);
-   puff(start,ray.multiplyScalar(speed),.58+Math.random()*.45,.5+Math.random()*.45,0xbe9f7a);
+   const speed=(5.8+5*lateral)*( .85+Math.random()*.3);
+   puff(start,ray.multiplyScalar(speed),1.05+Math.random()*.58,.85+Math.random()*.45,0x986e49);
    particles.at(-1).dust=true;
   }
  }
  function update(dt){
+  advance(waves,dt,(fx,u)=>{
+   fx.obj.scale.setScalar(.3+fx.radius*(1-(1-u)**2));
+   fx.obj.material.opacity=.62*(1-u)**1.35;
+  });
+  advance(fireballs,dt,(fx,u)=>{
+   fx.obj.scale.setScalar(fx.radius*(.13+.87*Math.sin(Math.min(1,u*2)*Math.PI/2)));
+   fx.obj.position.y+=dt*.8;fx.obj.material.uniforms.age.value=u;
+  });
   for(const w of wrecks){
-   w.time-=dt;if(w.time>0)continue;w.time=.22;
-   puff(w.p,new T.Vector3(.32,1.8,.12),1.2,2.6,0x36383c);
-   puff(w.p,new T.Vector3(.1,1,.13),.8,.44,0xff9234,true);
+   w.time-=dt;if(w.time>0)continue;w.time=.29;
+   puff(w.p,new T.Vector3(.52,2.9,.18),1.85,3.4,0x36383c);
+   puff(w.p,new T.Vector3(.1,1.7,.13),1.65,.66,0xff9234,true);
   }
   for(let i=particles.length-1;i>=0;i--){
    const p=particles[i];p.life-=dt;

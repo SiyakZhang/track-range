@@ -1,4 +1,4 @@
-import { decorateRange } from './art.js';
+﻿import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
 import { loadBodywork } from './bodywork.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -101,17 +101,18 @@ syncBarrelCollider();
 const enemies=[-7,7].map((x,i)=>{
  const model=tank(i?0x795368:0x924f43,i?'plum':'rust');const z=-62-i*10;
  model.root.position.set(x,ground(z)+.83,z);
- const collider=world.createCollider(R.ColliderDesc.cuboid(1.65,1.05,2.3).setTranslation(x,ground(z)+1,z));
+ model.root.rotation.y=-Math.PI/2;
+ const collider=world.createCollider(R.ColliderDesc.cuboid(1.65,1.05,2.3).setRotation(model.root.quaternion).setTranslation(x,ground(z)+1,z));
  return {model,collider,x,z,hp:2,cooldown:5+i*4,dx:0};
 });
-const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=5,cooldown=0,t=0,locked=null,done=false,fire=false;
+const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=2,cooldown=0,t=0,locked=null,done=false,fire=false;
 const effects=createEffects(scene,ground);
 const shells=[];
 const playerShotSpeed=186, enemyShotSpeed=145;
 const shellGeo=new T.LatheGeometry([[0,-.21],[.068,-.21],[.075,-.13],[.067,.095],[.04,.17],[0,.23]].map(([x,y])=>new T.Vector2(x,y)),12);
 const tracerGeometry=new T.CylinderGeometry(.019,.004,1.25,8);
 const tracerMaterial=new T.MeshBasicMaterial({color:0xffdf9a,transparent:true,opacity:.73,depthWrite:false});
-const reloadSeconds=4.8;
+const reloadSeconds=2;
 let blocked=false;
 function shot(pos,dir,friendly){
  const obj=mesh(shellGeo,0x645e53,...pos.toArray());
@@ -122,21 +123,41 @@ function shot(pos,dir,friendly){
 function finish(win){
  done=true;fire=false;document.exitPointerLock?.();const d=document.querySelector('dialog');
  d.querySelector('h2').textContent=win?'试炼完成':'车辆失去行动能力';
- d.querySelector('p').textContent=win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';d.showModal();
+ d.querySelector('p').textContent=win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';if(win)d.showModal();else setTimeout(()=>d.showModal(),1050);
 }
+// Use the struck collider face in chassis coordinates. Top and bottom contacts
+// use the incoming direction to resolve the horizontal arcade armor sector.
+function armorHit(model,normal,velocity){
+ const inverse=model.root.quaternion.clone().invert();
+ const face=v().copy(normal).applyQuaternion(inverse);
+ if(Math.abs(face.y)>.75)face.copy(velocity).negate().applyQuaternion(inverse);
+ if(Math.abs(face.x)>Math.abs(face.z))return {side:'侧面',damage:2};
+ return face.z<0?{side:'正面',damage:1}:{side:'背面',damage:2};
+}
+let hitNotice='',noticeUntil=0;
 function projectiles(){
  for(let i=shells.length-1;i>=0;i--){
   const s=shells[i],p=s.obj.position;s.velocity.y-=3*dt;
   const delta=s.velocity.clone().multiplyScalar(dt);
-  const hit=world.castRay(new R.Ray(p,delta.clone().normalize()),delta.length(),true,undefined,undefined,undefined,s.friendly?body:undefined,c=>s.friendly||!enemies.some(e=>e.collider.handle===c.handle));
+  const hit=world.castRayAndGetNormal(new R.Ray(p,delta.clone().normalize()),delta.length(),true,undefined,undefined,undefined,s.friendly?body:undefined,c=>s.friendly||!enemies.some(e=>e.collider.handle===c.handle));
   if(hit){
-   p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);effects.impact(p);
+   p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);
    const handle=hit.collider.handle, hitPlayer=hit.collider.parent()?.handle===body.handle;
    const wall=walls.find(w=>w.alive&&w.collider.handle===handle);
    if(wall){wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true)}
    const enemy=enemies.find(e=>e.hp>0&&e.collider.handle===handle);
-   if(enemy&&stage===2&&--enemy.hp===0){effects.wreck(enemy.model);if(locked===enemy)locked=null}
-   if(!s.friendly&&hitPlayer&&--hp<=0){effects.wreck(player);finish(false)}
+   let destroyed=false;
+   if(s.friendly&&enemy&&stage===2){
+    const result=armorHit(enemy.model,hit.normal,s.velocity);
+    enemy.hp=Math.max(0,enemy.hp-result.damage);destroyed=enemy.hp===0;
+    hitNotice=result.side+(destroyed?'击毁':'命中');noticeUntil=t+1.8;
+    if(destroyed){effects.wreck(enemy.model);if(locked===enemy)locked=null}
+   }
+   if(!s.friendly&&hitPlayer&&hp>0){
+    hp=Math.max(0,hp-armorHit(player,hit.normal,s.velocity).damage);
+    if(hp===0){destroyed=true;effects.wreck(player);finish(false)}
+   }
+   if(!destroyed)effects.impact(p);
   }else {p.add(delta);s.obj.quaternion.setFromUnitVectors(v(0,1,0),s.velocity.clone().normalize())}
   if(hit||(s.life-=dt)<0){scene.remove(s.obj);shells.splice(i,1)}
  }
@@ -266,7 +287,7 @@ function ai(){
 const tasks=['击碎前方三面砖墙','沿坡道穿过第一道门架','击破两辆巡逻守卫','穿过尽头的撤离门'];
 let previousYaw=0,previousPitch=0;
 function tick(){
- effects.update(dt);if(done)return;t+=dt;cooldown-=dt;
+ effects.update(dt);if(done)return;t+=dt;cooldown=cooldown<=dt+1e-8?0:cooldown-dt;
  const speed=drive(),p=player.root.position;
  const forward=v(0,0,-1).applyQuaternion(player.root.quaternion),yaw=Math.atan2(-forward.x,-forward.z);
  if(!$('stab').checked)heading+=Math.atan2(Math.sin(yaw-previousYaw),Math.cos(yaw-previousYaw));
@@ -279,7 +300,7 @@ function tick(){
  if(stage===3&&p.z<=-88&&Math.abs(p.x)<8)finish(true);
  if(p.y< -5)finish(false);
  $('mission').textContent=(stage+1)+' / 4　'+tasks[stage];
- $('status').textContent='装甲　'+hp+' / 5　｜　'+(cooldown>0?'装填 '+cooldown.toFixed(1)+' s':'就绪')+(blocked?'　炮管受阻':'');
+ $('status').textContent='装甲　'+hp+' / 2　｜　'+(cooldown>0?'装填 '+cooldown.toFixed(1)+' s':'就绪')+(blocked?'　炮管受阻':'')+(noticeUntil>t?'　'+hitNotice:'');
  $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　炮管 '+(player.gun.rotation.x/rad).toFixed(1)+'°　｜　'+(stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
  sun.position.set(p.x-28,p.y+55,p.z+18);sun.target.position.copy(p);
 }
@@ -303,6 +324,7 @@ function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMa
 resize();addEventListener('resize',resize);
 let last=performance.now(),acc=0;
 renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){tick();acc-=dt}renderer.render(scene,camera)});
+
 
 
 
