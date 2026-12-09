@@ -105,7 +105,8 @@ const enemies=[-7,7].map((x,i)=>{
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.65,1.05,2.3).setRotation(model.root.quaternion).setTranslation(x,ground(z)+1,z));
  return {model,collider,x,z,hp:2,cooldown:5+i*4,dx:0};
 });
-const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=2,cooldown=0,t=0,locked=null,done=false,fire=false;
+const playerMaxHp=8;
+const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=playerMaxHp,cooldown=0,t=0,locked=null,done=false,fire=false;
 const effects=createEffects(scene,ground);
 const shells=[];
 const playerShotSpeed=186, enemyShotSpeed=145;
@@ -300,7 +301,7 @@ function tick(){
  if(stage===3&&p.z<=-88&&Math.abs(p.x)<8)finish(true);
  if(p.y< -5)finish(false);
  $('mission').textContent=(stage+1)+' / 4　'+tasks[stage];
- $('status').textContent='装甲　'+hp+' / 2　｜　'+(cooldown>0?'装填 '+cooldown.toFixed(1)+' s':'就绪')+(blocked?'　炮管受阻':'')+(noticeUntil>t?'　'+hitNotice:'');
+ $('status').textContent='装甲　'+hp+' / '+playerMaxHp+'　｜　'+(cooldown>0?'装填 '+cooldown.toFixed(1)+' s':'就绪')+(blocked?'　炮管受阻':'')+(noticeUntil>t?'　'+hitNotice:'');
  $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　炮管 '+(player.gun.rotation.x/rad).toFixed(1)+'°　｜　'+(stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
  sun.position.set(p.x-28,p.y+55,p.z+18);sun.target.position.copy(p);
 }
@@ -324,10 +325,3 @@ function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMa
 resize();addEventListener('resize',resize);
 let last=performance.now(),acc=0;
 renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){tick();acc-=dt}renderer.render(scene,camera)});
-
-
-
-
-
-
-
