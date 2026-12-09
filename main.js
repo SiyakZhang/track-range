@@ -1,3 +1,4 @@
+import {battlefieldAudio} from './audio.js';
 import {makeRadar} from './radar.js';
 import {field,blocks,bricks,approaches,makeNavigator} from './battlefield.js';
 import {roomLink,visiting,defense} from './room.js';
@@ -96,7 +97,11 @@ if(base){
  box(0,4.4,29,1.4,1.2,1.4,0x83d0c9);
  document.querySelector('h1').textContent='赤岩前哨';
 }
-const navigate=defense?makeNavigator([...obstacles,...bricks.map(([x,z])=>({x,z,w:4.4,d:.88}))]):null;
+function navigationGrid(){
+ const barricades=walls.filter(w=>w.alive).map(w=>({x:w.group.position.x,z:w.group.position.z,w:4.4,d:.88}));
+ return makeNavigator([...obstacles,...barricades]);
+}
+let navigate=defense?navigationGrid():null;
 const terrain=createTracks(scene,ground,bounds);
 const environment=new RoomEnvironment();
 const generator=new T.PMREMGenerator(renderer);
@@ -141,13 +146,14 @@ function spawnEnemy(x,z,i,ally=false){
  model.root.rotation.y=ally?0:defense?Math.PI:-Math.PI/2;
  const rigid=chassis(model,x,ground(z)+.86,z);
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.15,.42,1.38).setTranslation(0,.69,-.05).setDensity(0),rigid);
- (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===1?2:wave===2?1:0,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
+ (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
 }
 if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true)}
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
 const playerMaxHp=8;
 const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=playerMaxHp,cooldown=0,t=0,locked=null,done=false,fire=false;
-const effects=createEffects(scene,ground);
+const sound=battlefieldAudio(camera);
+const effects=createEffects(scene,ground,sound);
 const shells=[];
 const playerShotSpeed=186, enemyShotSpeed=145;
 const shellGeo=new T.LatheGeometry([[0,-.21],[.068,-.21],[.075,-.13],[.067,.095],[.04,.17],[0,.23]].map(([x,y])=>new T.Vector2(x,y)),12);
@@ -211,9 +217,15 @@ function projectiles(){
   if(hit){
    p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);
    const handle=hit.collider.handle,owner=hit.collider.parent()?.handle,hitPlayer=owner===body.handle;
-   if(!s.friendly&&base&&handle===base.userData.collider.handle&&--baseHp<=0)finish(false);
+   if(!s.friendly&&base&&handle===base.userData.collider.handle){
+    baseHp=Math.max(0,baseHp-1);hitNotice='前哨正在受击';noticeUntil=t+2.5;
+    if(!baseHp)finish(false);
+   }
    const wall=walls.find(w=>w.alive&&w.collider.handle===handle);
-   if(wall){wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true)}
+   if(wall){
+    wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true);
+    if(defense){navigate=navigationGrid();for(const unit of [...enemies,...allies])unit.path=null}
+   }
    const enemy=enemies.find(e=>e.model.rigid && e.model.rigid.handle===owner);
    let destroyed=false;
    const ally=allies.find(a=>a.model.rigid?.handle===owner&&owner!==undefined);
@@ -249,6 +261,7 @@ function applyDrive(model,gas,turn,brake){
  model.steering=T.MathUtils.damp(model.steering,turn,3,dt);
  const limit=model.throttle<0?5:12;
  const impulses=[];
+ const gravity=v().copy(world.gravity),normalGravity=Math.max(1,-gravity.dot(up));
  for(let s=0;s<2;s++){
   const sign=s?1:-1;
   const groundSpeed=speed+sign*v().copy(rigid.angvel()).dot(up)*1.36;
@@ -272,11 +285,13 @@ function applyDrive(model,gas,turn,brake){
    if(load<=0)continue;
    model.touches[s]=true;
    const along=vel.dot(forward);
+   // A held brake can carry a static load on a slope, up to the contact grip.
+   const support=brake?load/normalGravity:0;
    const grip=.83-Math.max(0,depth)*1.2;
    const traction=brake||reversing?-along*1.55:powered?
     T.MathUtils.clamp((model.belts[s]-along)*1.18,-4.8,4.8):-along*.17;
-   const force=forward.clone().multiplyScalar(traction)
-    .addScaledVector(side,-vel.dot(side)*2.4).clampLength(0,load*grip);
+   const force=forward.clone().multiplyScalar(traction-support*gravity.dot(forward))
+    .addScaledVector(side,-vel.dot(side)*2.4-support*gravity.dot(side)).clampLength(0,load*grip);
    impulses.push([up.clone().multiplyScalar(load*dt),point]);
    impulses.push([force.multiplyScalar(dt),point.clone().addScaledVector(up,-distance*.72)]);
   }
@@ -461,9 +476,9 @@ function defenseMission(){
  if(wave===3){finish(true);return}
  if((nextWave-=dt)>0)return;
  wave++;nextWave=4;
- const lanes=wave===1?[-32,6]:wave===2?[-34,31,13]:[-32,0,31,-18];
+ const lanes=wave===1?[-32,6]:wave===2?[-34,31,3]:[-32,0,31,-18];
  if(joined)lanes.push(wave%2?7:-7);
- lanes.forEach((x,i)=>spawnEnemy(x,(wave===1?-52:wave===2?-72:-102)-i*4,enemies.length));
+ lanes.forEach((x,i)=>spawnEnemy(x,(wave===1?-44:wave===2?-64:-57)-i*4,enemies.length));
 }
 const tasks=['击碎前方三面砖墙','沿坡道穿过第一道门架','击破两辆巡逻守卫','穿过尽头的撤离门'];
 let previousYaw=0,previousPitch=0;
@@ -592,6 +607,8 @@ function networkTick(){
 const drawRadar=makeRadar($('radar'),bounds,obstacles);
 let precise=false;
 const canvas=renderer.domElement;
+canvas.addEventListener('pointerdown',()=>{if($('audioOn').checked)sound.enable().catch(()=>{})});
+$('audioOn').onchange=()=>{if($('audioOn').checked)sound.enable().catch(()=>{})};
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('mousedown',e=>{if(e.button===2&&document.pointerLockElement===canvas)precise=true});
 addEventListener('mouseup',e=>{if(e.button===2)precise=false});
@@ -624,4 +641,6 @@ renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));l
  const loading=visiting?lastState?.peerCooldown??0:cooldown;
  $('bore').style.borderColor=loading>0?'#ffc777':'#e1ffe4';
  $('status').style.setProperty('--loaded',((1-loading/reloadSeconds)*100)+'%');
+ const belts=visiting?lastState?.peer?.[5]:player.belts;
+ sound.running(belts?(Math.abs(belts[0])+Math.abs(belts[1]))/2:0, !done&&(visiting?lastState?.peerHp:hp)>0,$('audioOn').checked);
  renderer.render(scene,camera)});

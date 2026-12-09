@@ -12,7 +12,7 @@ function plumeTexture(){
  }
  ctx.putImageData(pixels,0,0);return new T.CanvasTexture(c);
 }
-export function createEffects(scene,ground){
+export function createEffects(scene,ground,sound){
  const map=plumeTexture(),particles=[],wrecks=[];
  const waves=[],fireballs=[];
  const ring=new T.RingGeometry(.80,1,72);
@@ -57,6 +57,7 @@ export function createEffects(scene,ground){
   particles.push({obj,velocity,size,life,max:life,fire});
  }
  function impact(p,large=false){
+  sound.burst(p,large?'wreck':'impact');
   const strength=large?2.8:1;
   fireball(p,large?2.75:1.15,large?.90:.46);
   wave(p,large?6.2:2.65,large?.84:.43);
@@ -83,6 +84,7 @@ export function createEffects(scene,ground){
   impact(p);wrecks.push({model,p,time:0,remaining:3,onExpire});
  }
  function blast(p,dir){
+  sound.burst(p,'shot');
   wave(p,6.8,.63);
   fireball(p.clone().addScaledVector(dir,.45),.8,.16);
   puff(p,dir.clone().multiplyScalar(5),1.35,.09,0xffe8ac,true);
@@ -137,6 +139,12 @@ export function createEffects(scene,ground){
     p.velocity.y+=dt*.8;
    }
    p.obj.position.addScaledVector(p.velocity,dt);
+   if(p.chip){
+    const floor=ground(p.obj.position.z)+.08*p.obj.scale.y;
+    if(p.obj.position.y<=floor&&p.velocity.y<0){
+     p.obj.position.y=floor;p.velocity.y*=-.27;p.velocity.x*=.58;p.velocity.z*=.58;
+    }
+   }
    if(p.dust)p.obj.position.y=ground(p.obj.position.z)+.1+(1-p.life/p.max)*.37;
   }
  }

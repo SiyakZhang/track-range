@@ -31,7 +31,24 @@ export function makeNavigator(obstacles){
   }
   const result=[];if(!parents.has(end))return result;
   for(let n=end;n&&n!==start;n=parents.get(n))result.push(n);
-  return result.reverse();
+  result.reverse();
+  // Skip intermediate grid turns only when the full track width can pass.
+  const smooth=[];let anchor=start;
+  for(let i=0;i<result.length;){
+   let last=i;
+   for(let j=i+1;j<result.length;j++){
+    const dx=result[j].x-anchor.x,dz=result[j].z-anchor.z;
+    const steps=Math.ceil(Math.hypot(dx,dz));
+    let clear=true;
+    for(let k=1;k<=steps;k++){
+     if(blocked(anchor.x+dx*k/steps,anchor.z+dz*k/steps)){clear=false;break}
+    }
+    if(!clear)break;
+    last=j;
+   }
+   anchor=result[last];smooth.push(anchor);i=last+1;
+  }
+  return smooth;
  }
  return {route,nearest};
 }

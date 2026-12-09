@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
@@ -28,6 +28,36 @@ function fixture(){
    buddy.rigid.setTranslation(v(0,8,-42),true);
   },
   exitGate(){buddy.rigid.setTranslation(v(0,8,-90),true)},
+  defendFromGate(){
+   let shots=0,firstShot=null;
+   const fireRound=shot;
+   shot=(...args)=>{firstShot??=t;if(args[2]&&!args[3])shots++;return fireRound(...args)};
+   for(let frame=0;frame<60*360&&!done;frame++){
+    keys.clear();keys.add(frame<65?'KeyW':'Space');fire=false;
+    if(frame%6===0){
+     const origin=player.gun.getWorldPosition(v());
+     const targets=enemies.filter(e=>e.hp>0).sort((a,b)=>origin.distanceTo(a.model.root.position)-origin.distanceTo(b.model.root.position));
+     for(const e of targets){
+      const delta=e.model.root.position.clone().sub(origin);
+      const hit=world.castRay(new R.Ray(origin,delta.clone().normalize()),delta.length()+1,true,undefined,undefined,undefined,body);
+      if(hit?.collider.parent()?.handle!==e.model.rigid.handle)continue;
+      const center=e.model.root.position.clone().add(v(0,.32,0)),look=center.clone().sub(camera.position);
+      heading=Math.atan2(-look.x,-look.z);elevation=Math.atan2(look.y,Math.hypot(look.x,look.z));
+      const bore=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
+      fire=bore.dot(center.sub(origin).normalize())>.9993;break;
+     }
+    }
+    tick();
+   }
+   return {outcome,shots,firstShot,elapsed:t,wave};
+  },
+  slopeStop(){
+   body.setTranslation(v(0,ground(-25)+.88,-25),true);keys.add('Space');
+   for(let i=0;i<120;i++)tick();
+   const start=player.root.position.clone();
+   for(let i=0;i<180;i++)tick();
+   return start.distanceTo(player.root.position);
+  },
   guestFire(on){fire=on;elevation=-.12},
   park(){body.setTranslation(v(-50,ground(42)+1,42),true);body.setLinvel(v(),true)}
  };
@@ -88,6 +118,16 @@ test('LAN crew and defense objectives',async t=>{
    await g.waitForFunction(()=>window.probe.state().outcome===true);
    await g.close();await h.waitForFunction(()=>!window.probe.state().joined);
    await h.close();
+  });
+  await t.test('single player can defend all waves using normal controls',async()=>{
+   const h=await open(origin+'?level=defense');
+   const play=await h.evaluate(()=>window.probe.defendFromGate());
+   assert.equal(play.outcome,true);assert.equal(play.wave,3);assert.ok(play.shots>=4);
+   assert.ok(play.firstShot<35);assert.ok(play.elapsed<240);await h.close();
+  });
+  await t.test('brake holds on the training slope',async()=>{
+   const h=await open(origin+'?level=trial');
+   assert.ok(await h.evaluate(()=>window.probe.slopeStop())<.35);await h.close();
   });
   await t.test('unopposed AI advances and can destroy base in solo play',async()=>{
    const h=await open(origin+'?level=defense');await h.evaluate(()=>window.probe.park());
