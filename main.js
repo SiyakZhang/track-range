@@ -1,4 +1,4 @@
-﻿import { decorateRange } from './art.js';
+import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
 import { loadBodywork } from './bodywork.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -86,6 +86,18 @@ const tracks=(model,left,right)=>animateTracks(model,left,right,dt);
 const player=tank(0x486977,'blue');
 const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0,1.2,20).setAngularDamping(.9).setLinearDamping(.12));
 world.createCollider(R.ColliderDesc.cuboid(1.4,.4,2.13).setMass(10).setFriction(.35),body);
+body.enableCcd(true);
+// A zero-density barrel transfers contact forces to the chassis when driving.
+const barrelLength=2.72;
+const barrelCollider=world.createCollider(R.ColliderDesc.cuboid(.105,.105,barrelLength/2).setDensity(0).setFriction(.12),body);
+function syncBarrelCollider(){
+ const rotation=player.turret.quaternion.clone().multiply(player.gun.quaternion);
+ const base=player.gun.position.clone().applyQuaternion(player.turret.quaternion).add(player.turret.position);
+ const mid=v(0,0,-barrelLength/2).applyQuaternion(rotation).add(base);
+ barrelCollider.setTranslationWrtParent(mid);
+ barrelCollider.setRotationWrtParent(rotation);
+}
+syncBarrelCollider();
 const enemies=[-7,7].map((x,i)=>{
  const model=tank(i?0x795368:0x924f43,i?'plum':'rust');const z=-62-i*10;
  model.root.position.set(x,ground(z)+.83,z);
@@ -93,18 +105,19 @@ const enemies=[-7,7].map((x,i)=>{
  return {model,collider,x,z,hp:2,cooldown:5+i*4,dx:0};
 });
 const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=5,cooldown=0,t=0,locked=null,done=false,fire=false;
-const effects=createEffects(scene);
+const effects=createEffects(scene,ground);
 const shells=[];
+const playerShotSpeed=186, enemyShotSpeed=145;
 const shellGeo=new T.LatheGeometry([[0,-.21],[.068,-.21],[.075,-.13],[.067,.095],[.04,.17],[0,.23]].map(([x,y])=>new T.Vector2(x,y)),12);
-const tracerGeometry=new T.ConeGeometry(.037,.48,8).rotateX(Math.PI);
-const tracerMaterial=new T.MeshBasicMaterial({color:0xffcb85});
+const tracerGeometry=new T.CylinderGeometry(.019,.004,1.25,8);
+const tracerMaterial=new T.MeshBasicMaterial({color:0xffdf9a,transparent:true,opacity:.73,depthWrite:false});
 const reloadSeconds=4.8;
 let blocked=false;
 function shot(pos,dir,friendly){
  const obj=mesh(shellGeo,0x645e53,...pos.toArray());
- const tracer=new T.Mesh(tracerGeometry,tracerMaterial);tracer.position.y=-.43;obj.add(tracer);
+ const tracer=new T.Mesh(tracerGeometry,tracerMaterial);tracer.position.y=-.81;obj.add(tracer);
  obj.quaternion.setFromUnitVectors(v(0,1,0),dir);effects.flash(pos,dir);
- shells.push({obj,velocity:dir.clone().multiplyScalar(friendly?43:19),friendly,life:5});
+ shells.push({obj,velocity:dir.clone().multiplyScalar(friendly?playerShotSpeed:enemyShotSpeed),friendly,life:5});
 }
 function finish(win){
  done=true;fire=false;document.exitPointerLock?.();const d=document.querySelector('dialog');
@@ -174,11 +187,15 @@ function approach(a,b,step){return a+T.MathUtils.clamp(Math.atan2(Math.sin(b-a),
 let leadPoint=null;
 const cameraAnchor=v(0,1.2,20);
 const barrelProbe=new R.Ball(.12),identity=new T.Quaternion();
+const deck=new T.Box3(v(-1.4,-.35,-1.8),v(1.4,.53,2.1));
 function clearance(){
  const start=player.gun.getWorldPosition(v());
  const dir=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
  const hit=world.castShape(start,identity,dir,barrelProbe,0,2.72,true,undefined,undefined,undefined,body);
- return hit?.time_of_impact??hit?.timeOfImpact??2.72;
+ const localOrigin=player.root.worldToLocal(start.clone());
+ const localDir=dir.clone().applyQuaternion(player.root.quaternion.clone().invert());
+ const deckContact=new T.Ray(localOrigin,localDir).intersectBox(deck,v());
+ return Math.min(hit?.time_of_impact??hit?.timeOfImpact??2.72,deckContact?localOrigin.distanceTo(deckContact):2.72);
 }
 // Sweep small angular increments. If driving has already pushed the tube
 // against cover, allow rotations that increase the available clearance.
@@ -195,6 +212,7 @@ function turnBarrel(yaw,pitch){
    room=next;
   }
  }
+ syncBarrelCollider();
  blocked=obstructed||room<2.719;
 }
 function aim(){
@@ -207,19 +225,19 @@ function aim(){
  const aimPoint=camera.position.clone().addScaledVector(dir,hit?.timeOfImpact??110);
  const origin=player.gun.getWorldPosition(v());
  leadPoint=null;
- if(locked){const target=locked.model.root.position.clone();target.y+=.4;const flight=origin.distanceTo(target)/43;leadPoint=target.add(v(locked.dx*flight,1.5*flight*flight,0))}
+ if(locked){const target=locked.model.root.position.clone();target.y+=.4;const flight=origin.distanceTo(target)/playerShotSpeed;leadPoint=target.add(v(locked.dx*flight,1.5*flight*flight,0))}
  const local=aimPoint.sub(origin).applyQuaternion(player.root.quaternion.clone().invert()).normalize();
  const az=Math.atan2(-local.x,-local.z),el=Math.asin(local.y);
  turnBarrel(az,T.MathUtils.clamp(el,-.32,.64));
  const muzzle=player.gun.localToWorld(v(0,0,-2.72)),bore=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
  if(fire&&!blocked&&cooldown<=0){shot(muzzle,bore.clone(),true);cooldown=reloadSeconds}
  if(stage===0){
-  const preview=muzzle.clone(),velocity=bore.clone().multiplyScalar(43);
+  const preview=muzzle.clone(),velocity=bore.clone().multiplyScalar(playerShotSpeed);
   let contact=null;
   for(let step=0;step<75&&!contact;step++){
-   const interval=dt*4;
+   const interval=dt;
    const delta=velocity.clone().multiplyScalar(interval);
-   delta.y-=3*dt*dt*10;
+   delta.y-=3*dt*dt;
    velocity.y-=3*interval;
    const dir=delta.clone().normalize();
    contact=world.castRay(new R.Ray(preview,dir),delta.length(),true,undefined,undefined,undefined,body);
@@ -241,7 +259,7 @@ function ai(){
   e.model.turret.rotation.y=approach(e.model.turret.rotation.y,Math.atan2(-diff.x,-diff.z)-root.rotation.y,dt*1.4);
   if((e.cooldown-=dt)<=0&&diff.length()<47){
    const start=e.model.gun.localToWorld(v(0,0,-2.72)),dir=player.root.position.clone().sub(start);
-   dir.y+=1.5*(dir.length()/19)**2;shot(start,dir.normalize(),false);e.cooldown=7.8+i*.8;
+   dir.y+=1.5*(dir.length()/enemyShotSpeed)**2;shot(start,dir.normalize(),false);e.cooldown=7.8+i*.8;
   }
  }
 }

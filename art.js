@@ -1,4 +1,4 @@
-﻿import * as T from 'three';
+import * as T from 'three';
 
 const schemes={
  blue:['#407c92','#e0d6ad','#264457'],
@@ -7,6 +7,11 @@ const schemes={
 };
 export function paintArmor(original,team){
  const finish=original.clone();
+ // Baked roughness maps include polished patches; enamel needs a reliable matte floor.
+ finish.roughnessMap=null;
+ finish.roughness=/Light/.test(original.name)?.44:.89;
+ finish.metalness=/MainMetal|material/i.test(original.name)?.09:.22;
+ finish.envMapIntensity=.28;
  if(!/MainMetal|material/i.test(original.name))return finish;
  const [coat,stripe,shadow]=schemes[team].map(c=>new T.Color(c));
  const rgb=c=>'vec3('+c.toArray().map(n=>n.toFixed(4)).join(',')+')';
@@ -15,9 +20,9 @@ export function paintArmor(original,team){
   const pattern=team==='blue'?'abs(panel.x) + panel.z*.10':'panel.z + abs(panel.x)*.62';
   shader.fragmentShader='varying vec3 panel;\n'+shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
    float grain=clamp(dot(diffuseColor.rgb,vec3(.3,.58,.12))*3.6,.12,1.15);
-   float band=fract((${pattern})*1.17+.12);
+   float band=fract((${pattern})*.62+.12);
    vec3 enamel=mix(${rgb(shadow)},${rgb(coat)},smoothstep(.05,.58,grain));
-   enamel=mix(enamel,${rgb(stripe)},smoothstep(.81,.83,band)*(1.-smoothstep(.91,.93,band))*.84);
+   enamel=mix(enamel,${rgb(stripe)},smoothstep(.81,.83,band)*(1.-smoothstep(.91,.93,band))*.67);
    diffuseColor.rgb=mix(diffuseColor.rgb,enamel*(.46+.54*grain),.87);`);
  };
  finish.customProgramCacheKey=()=>team;
@@ -47,3 +52,13 @@ export function decorateRange({box,solid,ground}){
  }
 }
 
+
+const ink=new T.MeshBasicMaterial({color:0x253643,side:T.BackSide,depthWrite:false});
+ink.onBeforeCompile=shader=>{
+ shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed += normal * .013;');
+};
+export function outlinePanel(parent,geometry){
+ const edge=new T.Mesh(geometry,ink);
+ edge.userData.outline=true;
+ parent.add(edge);
+}
