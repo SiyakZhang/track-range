@@ -124,17 +124,19 @@ if(defense){
   const [low,high]=foundation(x,z,w,d),y=high+(z===dividerZ?8:5.6),bottom=low-.1;
   const yard=operation&&z!==dividerZ?operation.kind:null;
   const color=yard==='collect'?0x866643:yard==='break'?0x9d8e7b:0x66757a;
-  solid(x,(y+bottom)/2,z,w,y-bottom,d,color);
-  concreteCover.push({x,z,w,d,bottom,top:y});
+  const parts=new T.Group();scene.add(parts);
+  const bodyMesh=solid(x,(y+bottom)/2,z,w,y-bottom,d,color);
+  parts.add(bodyMesh);
+  concreteCover.push({x,z,w,d,bottom,top:y,parts,collider:bodyMesh.userData.collider,obstacle:obstacles.at(-1),alive:true});
   if(yard==='collect'||yard==='break'){
    const courses=yard==='collect'?8:3;
-   for(let i=1;i<=courses;i++)box(x,bottom+(y-bottom)*i/courses-.1,z,w+.05,.14,d+.05,yard==='collect'?0x594836:0x786e65);
-   if(yard==='collect')for(const dx of [-2.6,2.6])box(x+dx,(bottom+y)/2,z,.21,y-bottom+.12,d+.12,0x435256);
+   for(let i=1;i<=courses;i++)box(x,bottom+(y-bottom)*i/courses-.1,z,w+.05,.14,d+.05,yard==='collect'?0x594836:0x786e65,parts);
+   if(yard==='collect')for(const dx of [-2.6,2.6])box(x+dx,(bottom+y)/2,z,.21,y-bottom+.12,d+.12,0x435256,parts);
    continue;
   }
-  for(const dx of [-3.3,3.3])for(const side of [-1,1])box(x+dx,(bottom+y)/2,z+side*(d/2-.08),.55,y-bottom,.25,0x89918c);
-  box(x,y-.55,z,w,.17,d+.06,0x485a61);
-  box(x,y+.08,z,w,.16,d,0xa4afa9);
+  for(const dx of [-3.3,3.3])for(const side of [-1,1])box(x+dx,(bottom+y)/2,z+side*(d/2-.08),.55,y-bottom,.25,0x89918c,parts);
+  box(x,y-.55,z,w,.17,d+.06,0x485a61,parts);
+  box(x,y+.08,z,w,.16,d,0xa4afa9,parts);
  }
  buildGrass(scene,grassTiles,tileSize,ground);
 }
@@ -189,7 +191,7 @@ function spotted(local,e){
  }
  const samples=Math.ceil(start.distanceTo(end)/2);
  for(let i=1;i<samples;i++){const u=i/samples,x=start.x+(end.x-start.x)*u,z=start.z+(end.z-start.z)*u;if(ground(z,x)>start.y+(end.y-start.y)*u)return false}
- return !concreteCover.some(b=>cross(b.x,b.z,b.w,b.d,b.bottom,b.top))&&
+ return !concreteCover.some(b=>b.alive&&cross(b.x,b.z,b.w,b.d,b.bottom,b.top))&&
  !walls.some(w=>w.group.visible&&w.group.parent&&cross(w.group.position.x,w.group.position.z,w.w,w.d,w.group.position.y,w.group.position.y+w.group.children[0].scale.y));
 }
 function navigationGrid(){
@@ -742,7 +744,8 @@ function markedAim(i,m,dir,normal,held){
 }
 function updateDeliveryTag(){
  const tag=$('deliveryTag'),now=visiting?(lastState?.arcade?.t??0):t;
- const order=drivers.find(d=>d.markUntil>now&&enemies[d.mark]?.hp);
+ const local=visiting?1:0;
+ const order=[drivers[local],drivers[1-local]].find(d=>d.markUntil>now&&enemies[d.mark]?.hp);
  tag.hidden=!order;
  if(!order)return;
  const point=enemies[order.mark].model.root.position.clone().add(v(0,2.8,0)).project(camera);
@@ -766,6 +769,11 @@ function action(i,key){
  }
 
 }
+function removeConcrete(cover){
+  if(!cover.alive)return;
+  cover.alive=false;cover.parts.removeFromParent();world.removeCollider(cover.collider,true);
+  const index=obstacles.indexOf(cover.obstacle);if(index>=0)obstacles.splice(index,1);
+}
 function runVehicle(i,m,input,yaw,dt){
  const d=drivers[i],giant=skill(i,'giant'),mini=skill(i,'mini');
  const cap=maxHp(i),old=m.capacity??7;
@@ -774,9 +782,16 @@ function runVehicle(i,m,input,yaw,dt){
   // Grow vertically, keeping the turning footprint of the original chassis.
   m.root.scale.y=1+giant*.20;
   const p=m.root.position;
-  const crushed=walls.filter(w=>w.alive&&Math.abs(p.x-w.group.position.x)<w.w/2+2.5&&Math.abs(p.z-w.group.position.z)<w.d/2+2.5);
+  const tip=m.gun.localToWorld(v(0,0,-barrelLength));
+  function touching(x,z,w,d,top){
+   return (p.y<top+1&&Math.abs(p.x-x)<w/2+2.6&&Math.abs(p.z-z)<d/2+2.6)||
+    (tip.y<=top+.2&&Math.abs(tip.x-x)<=w/2+.3&&Math.abs(tip.z-z)<=d/2+.3);
+  }
+  const concrete=giant>=2?concreteCover.filter(c=>c.alive&&touching(c.x,c.z,c.w,c.d,c.top)):[];
+  for(const c of concrete){const at=v(c.x,(c.bottom+c.top)/2,c.z);removeConcrete(c);effects.rubble(at);notifyFx('rubble',at)}
+  const crushed=walls.filter(w=>w.alive&&touching(w.group.position.x,w.group.position.z,w.w,w.d,w.group.position.y+w.group.children[0].scale.y));
   for(const w of crushed){w.alive=false;effects.rubble(w.group.position);notifyFx('rubble',w.group.position);w.group.removeFromParent();world.removeCollider(w.collider,true)}
-  if(crushed.length){navigate=navigationGrid();for(const e of [...enemies,...allies])e.path=null}
+  if(crushed.length||concrete.length){navigate=navigationGrid();for(const e of [...enemies,...allies])e.path=null}
  }
  const scale=mini?[1,.76,.60,.48][mini]:1;
  if(m.root.scale.x!==scale){m.root.scale.setScalar(scale);m.rigid.collider(0).setHalfExtents(v(1.4*scale,.4*scale,2.13*scale));m.rigid.collider(1)?.setHalfExtents(v(.105*scale,.105*scale,barrelLength/2*scale))}
@@ -910,7 +925,7 @@ function pose(m,health){
  return [m.root.position.toArray(),m.root.quaternion.toArray(),m.turret.rotation.y,m.gun.rotation.x,health,m.belts,m.wheels.map(w=>w.position.y),m.kickTime,v().copy(m.rigid.linvel()).toArray(),m.revealedUntil??0,m.root.scale.x,m.root.scale.y];
 }
 function broadcast(){
- room.send({type:'state',runState:run?{drivers,sector,sharedXp,quota,issued,engaged}:null,operationState:mission?.snapshot(),gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
+ room.send({type:'state',runState:run?{drivers,sector,sharedXp,quota,issued,engaged,concrete:concreteCover.map(c=>c.alive)}:null,operationState:mission?.snapshot(),gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
   host:pose(player,hp),peer:pose(buddy,peerHp),peerHp,peerCooldown,peerBlocked,peerMarker,peerImpact,notice:noticeUntil>t?hitNotice:'',
   friends:allies.map(e=>pose(e.model,e.hp)),targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
   rounds:shells.map(s=>[s.obj.position.toArray(),s.obj.quaternion.toArray(),!!s.drone]),events});
@@ -936,7 +951,7 @@ function receiveState(s){
   if(!$('stab').checked){heading+=Math.atan2(Math.sin(yaw-previousYaw),Math.cos(yaw-previousYaw));elevation=T.MathUtils.clamp(elevation+pitch-previousPitch,-.7,.48)}
   previousYaw=yaw;previousPitch=pitch;
  }
- if(run&&s.runState){const r=s.runState;sector=r.sector;sharedXp=r.sharedXp;quota=r.quota;issued=r.issued;engaged=r.engaged;drivers[0]=r.drivers[0];drivers[1]=r.drivers[1];peerHp=s.peerHp;drawChoice(1)}
+ if(run&&s.runState){const r=s.runState;r.concrete?.forEach((alive,i)=>{if(!alive)removeConcrete(concreteCover[i])});sector=r.sector;sharedXp=r.sharedXp;quota=r.quota;issued=r.issued;engaged=r.engaged;drivers[0]=r.drivers[0];drivers[1]=r.drivers[1];peerHp=s.peerHp;drawChoice(1)}
  copyPose(player,s.host);copyPose(buddy,s.peer);
  if(mission&&s.operationState)mission.receive(s.operationState);
  if(baseGun&&s.gunPose){[gunMount.rotation.y,baseGun.rotation.x]=s.gunPose}

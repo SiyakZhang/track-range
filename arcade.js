@@ -84,7 +84,7 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
    if(wing.visible){wing.position.copy(drones[i].position);wing.position.x+=Math.cos(time+n*2)*1.8;wing.position.z+=Math.sin(time+n*2)*1.8;wing.position.y+=.5;wing.rotation.copy(drones[i].rotation);wing.children.filter(r=>r.name==="propeller").forEach((r,j)=>r.rotation.y=time*(j%2?46:-49))}
   });
  }
- function show(i,model,on,t,age,target){
+ function show(i,model,on,t,age,target,express=false){
   const drone=drones[i],wasVisible=drone.visible;drone.visible=!!model&&on;
   if(!drone.visible)return;
   const lift=T.MathUtils.smoothstep(age,0,1.4);
@@ -96,7 +96,7 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
    dest.y=ground(dest.z,dest.x)+18;
    const move=dest.clone().sub(drone.position);
    if(drone.position.y<ground(drone.position.z,drone.position.x)+14){move.x=0;move.z=0}
-   drone.position.add(move.clampLength(0,elapsed*12));
+   drone.position.add(move.clampLength(0,elapsed*(express?15:12)));
   }else if(wasVisible)drone.position.lerp(dest,1-Math.exp(-elapsed*4));else drone.position.copy(dest);
   drone.rotation.z=T.MathUtils.clamp((drone.position.x-dest.x)*.16,-.23,.23);
   drone.rotation.x=T.MathUtils.clamp((dest.z-drone.position.z)*.16,-.23,.23);
@@ -119,9 +119,9 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
    const permanent=drivers?skill(i,'drone'):0;
    if(permanent&&c.liftoff===undefined){c.liftoff=t;c.next=t+1.6}
    const nearby=enemies.some(e=>e.hp&&e.model.root.position.distanceToSquared(p)<68**2);
-   const active=c.drone>t||permanent>0&&(nearby||!!c.deadline);
-   c.wingCount=permanent?permanent-1+Number(c.drone>t):0;
-   const tagged=drivers?.find(d=>d.mark>=0&&d.markUntil>t&&enemies[d.mark]?.hp);
+   const active=drivers?permanent>0&&(nearby||!!c.deadline):c.drone>t;
+   c.wingCount=Math.max(0,permanent-1);
+   const tagged=drivers&&[i,1-i].map(slot=>drivers[slot]).find(d=>d.markUntil>t&&enemies[d.mark]?.hp&&enemies[d.mark].model.root.position.distanceToSquared(p)<68**2);
    if(drivers){
     const drone=drones[i];
     if(c.falling){
@@ -133,12 +133,12 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
     if(c.deadline&&(t>=c.deadline||!active||(c.target&&!c.target.hp))){
      c.falling=t>=c.deadline||!active;c.replaceAt=t+17-3*Math.max(1,permanent);
      c.notice=c.falling?'订单超时 · 无人机坠落':'订单已签收 · 换机中';c.until=t+2;
-     c.target=null;c.dispatched=false;c.deadline=0;c.liftoff=undefined;drone.visible=c.falling;
+     c.target=null;c.express=false;c.dispatched=false;c.deadline=0;c.liftoff=undefined;drone.visible=c.falling;
      display(i,model,t,c.active-t,0);continue;
     }
     if(active&&!c.deadline){c.liftoff=t;c.deadline=t+8+4*Math.max(1,permanent);c.next=t+1.6}
    }
-   if(active&&!c.dispatched&&tagged&&enemies[tagged.mark]?.hp>0&&enemies[tagged.mark].model.root.position.distanceToSquared(p)<68**2)c.target=enemies[tagged.mark];
+   if(active&&!c.dispatched&&tagged){c.target=enemies[tagged.mark];c.express=true}
    if(!active||!c.target?.hp||(!drivers&&c.target.model.root.position.distanceToSquared(p)>68**2))c.target=null;
    if(active&&!c.target&&t-c.liftoff>=(drivers?2.4:1.4)){
     let nearest=68**2;
@@ -147,7 +147,7 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
      if(enemy.hp>0&&d<nearest){nearest=d;c.target=enemy}
     }
    }
-   show(i,model,active,t,t-(c.liftoff??t),c.target);
+   show(i,model,active,t,t-(c.liftoff??t),c.target,c.express);
    display(i,model,t,c.active-t,c.wingCount);
    if(c.target&&t>=c.next){
     const origin=drones[i].position,below=c.target.model.root.position;
@@ -167,7 +167,7 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
  }
  function hud(i,t,warn,grass){
   const c=crews[i],left=end=>Math.ceil(end-t)+'秒';
-  return [warn?'⚠ 来弹预警':'',c.active>t?'主动防御已展开':c.ready>t?'主动防御 '+left(c.ready):'E 主动防御',grass?'草丛内':'',c.helmet>t?'护盾 '+left(c.helmet):'',c.deadline?'派送倒计时 '+left(c.deadline):c.replaceAt>t?'换机 '+left(c.replaceAt):c.drone>t?'无人机 '+left(c.drone):'',c.until>t?c.notice:''].filter(Boolean).join(' · ');
+  return [warn?'⚠ 来弹预警':'',c.active>t?'主动防御已展开':c.ready>t?'主动防御 '+left(c.ready):'E 主动防御',grass?'草丛内':'',c.helmet>t?'护盾 '+left(c.helmet):'',c.deadline?(c.express?'点名加急 ':'派送倒计时 ')+left(c.deadline):c.replaceAt>t?'换机 '+left(c.replaceAt):c.drone>t?'无人机 '+left(c.drone):'',c.until>t?c.notice:''].filter(Boolean).join(' · ');
  }
  function snapshot(t){return {t,shields:crews.map(c=>Math.max(0,c.active-t)),wings:crews.map(c=>c.wingCount??0),items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible),poses:drones.map(d=>[...d.position.toArray(),d.rotation.x,d.rotation.z])}}
  function receive(s,models=[]){

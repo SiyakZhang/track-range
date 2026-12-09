@@ -8,21 +8,21 @@ export const cards={
  scan:['点名罚站','按住右键给一辆车挂上穿墙号码牌，炮塔跟瞄。外卖机优先送到。'],
  atom:['蘑菇罐头','主炮命中敌车五次，下一发炸出蘑菇云。'],
  lift:['月球停车场','F 放飞附近敌车。学过飞行则用 G；浮空仍可被双方射击。'],
- giant:['面包发酵','装甲 ×3／10／30。长高、推倒砖墙，实心墙前仍能原地转向。'],
+ giant:['面包发酵','装甲 ×3／10／30。长高、推倒砖墙，二级起也能撞碎实心工事。'],
  mini:['缩水洗车','缩小车体，跑得更快，主炮射速 +8／16／24%。和发酵二选一。']
 };
 export function makeRun(seed){
  const random=dice(seed),blocks=[],bricks=[],grass=[],drops=[],sectors=[];
- const types=[['spring','簧','#849864'],['engine','油','#ca9157'],['reload','填','#a37399'],['charge','充','#5295b0'],['drone','翼','#4cb0bf']];
+ const types=[['spring','簧','#849864'],['engine','油','#ca9157'],['reload','填','#a37399'],['charge','充','#5295b0']];
  for(let i=0;i<3;i++){
   const z=-24-i*108,used=new Set();
   for(let j=0;j<38;j++){
    const x=(Math.floor(random()*11)-5)*8,d=z-Math.floor(random()*10)*8,key=x+','+d;
-   if(used.has(key)||Math.abs(x)===16)continue;used.add(key);
-   if(j<5)blocks.push([x,d,8,8]);else (j%3?bricks:grass).push([x,d]);
+   if(used.has(key)||Math.abs(x)===16||d===z-32)continue;used.add(key);
+   if(j<3&&!blocks.some(([bx,bz])=>Math.abs(bx-x)<=8&&Math.abs(bz-d)<=8))blocks.push([x,d,8,8]);else (j%3?bricks:grass).push([x,d]);
   }
-  for(let j=0;j<5;j++){
-   const [kind,icon,color]=types[(j+i)%5];drops.push([kind,j%2?16:-16,z+12-j*17,icon,color]);
+  for(let j=0;j<types.length;j++){
+   const [kind,icon,color]=types[(j+i)%types.length];drops.push([kind,j%2?16:-16,z+12-j*17,icon,color]);
   }
   drops.push(['repair',16,z-72,'+','#679952']);
   const count=[6,9,12][i],pads=Array.from({length:count+3},(_,j)=>[(j%2?1:-1)*(8+Math.floor(random()*5)*8),z-20-Math.floor(random()*48)]);
