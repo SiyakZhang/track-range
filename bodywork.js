@@ -1,4 +1,5 @@
-﻿import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {paintArmor} from './art.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as T from 'three';
 
 // Adapt the artist's Z-up mesh coordinates to the demo chassis and pivots.
@@ -22,10 +23,10 @@ export async function loadBodywork(){
   const geom=node.geometry.clone().applyMatrix4(sizing).translate(-offset.x,-offset.y,-offset.z);
   components.push({pivot,geom,material:node.material});
  });
- return function install(model){
+ return function install(model,team){
   model.turret.position.set(0,.48,0);model.gun.position.set(.1,.18,-1.5);
   for(const {pivot,geom,material} of components){
-   const mesh=new T.Mesh(geom,material);mesh.castShadow=mesh.receiveShadow=true;
+   const mesh=new T.Mesh(geom,paintArmor(material,team));mesh.castShadow=mesh.receiveShadow=true;
    model[pivot].add(mesh);
   }
  };
