@@ -50,7 +50,7 @@ function token(scene,x,y,z,symbol,tint){
  const g=canvas.getContext('2d');g.fillStyle=tint;g.fillRect(4,4,88,88);g.strokeStyle='#ffe8aa';g.lineWidth=5;g.strokeRect(6,6,84,84);
  g.fillStyle='white';g.textAlign='center';g.textBaseline='middle';g.font='bold 56px sans-serif';g.fillText(symbol,48,50);
  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
- const marker=new T.Sprite(new T.SpriteMaterial({map}));marker.scale.set(2,2,1);marker.position.set(x,y,z);scene.add(marker);return marker;
+ const marker=new T.Sprite(new T.SpriteMaterial({map}));marker.scale.set(2.4,2.4,1);marker.position.set(x,y,z);scene.add(marker);return marker;
 }
 const fresh=()=>({active:0,ready:0,helmet:0,drone:0,next:0,notice:'',until:0});
 export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeList=prizes,drivers,skill,stack}){
@@ -79,7 +79,7 @@ export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeL
  const wings=drones.map(d=>[1,2,3].map(()=>{const wing=d.clone();wing.scale.setScalar(.72);scene.add(wing);wing.visible=false;return wing}));
  function display(i,model,time,shield,count){
   const shell=shields[i];shell.visible=!!model&&shield>0;
-  if(shell.visible){shell.position.copy(model.root.position);const pulse=1+.06*Math.sin(time*13);shell.scale.set(3.1*pulse,2.4*pulse,3.25*pulse);shell.material.opacity=.13+.07*Math.cos(time*11)}
+  if(shell.visible){shell.position.copy(model.root.position);const pulse=model.root.scale.x*(1+.09*Math.sin(time*13));shell.scale.set(3.1*pulse,2.4*pulse,3.25*pulse);shell.material.opacity=.20+.08*Math.cos(time*11)}
   wings[i].forEach((wing,n)=>{wing.visible=drones[i].visible&&n<count;
    if(wing.visible){wing.position.copy(drones[i].position);wing.position.x+=Math.cos(time+n*2)*1.8;wing.position.z+=Math.sin(time+n*2)*1.8;wing.position.y+=.5;wing.rotation.copy(drones[i].rotation);wing.children.filter(r=>r.name==="propeller").forEach((r,j)=>r.rotation.y=time*(j%2?46:-49))}
   });

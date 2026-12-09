@@ -14,4 +14,4 @@ body:not(.playing)>:not(#lobby):not(script){display:none}
 .choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));max-width:990px}.choices a{min-width:0;align-content:start}dialog a{color:#e8c98d;margin-left:12px}
 #draft:not([hidden]){position:fixed;z-index:20;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px;background:#15282bf5;color:#ffe6b3;border:1px solid #d5b576;width:min(88vw,640px)}#draft>div{display:flex;gap:8px;margin-top:12px}#draft button{flex:1;text-align:left;line-height:1.5}#draft small{display:block;color:#fff1d5;letter-spacing:0}#runKit{font-size:13px;color:#b1e5d6;max-width:31em}
 
-#deliveryTag{position:fixed;pointer-events:none;transform:translate(-50%,-100%);padding:3px 8px;border:1px dashed #ffd689;background:#292326dc;color:#ffe1a3;font:bold 13px monospace}
+#deliveryTag{position:fixed;pointer-events:none;transform:translate(-50%,-100%);padding:3px 8px;border:2px dashed #ffd689;box-shadow:0 0 0 2px #312b23,0 0 10px #ffc96975;background:#292326ed;color:#ffe1a3;font:bold 13px monospace}

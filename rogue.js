@@ -3,12 +3,12 @@ export function dice(seed){
  return ()=>((n=(Math.imul(n,1664525)+1013904223)>>>0)/4294967296);
 }
 export const cards={
- rotor:['电风扇驾校','F 起降，WASD 飞行，空格升高、Ctrl 降低。左键三连发。'],
+ rotor:['电风扇驾校','F 旋翼起飞或缓降。WASD 压杆侧倾，松手悬停，空格升高、Ctrl 降低。左键三连发。'],
  drone:['外卖飞行队','每架只接一单。12／16／20 秒超时坠机，换机等待 14／11／8 秒。升级增加僚机。'],
  scan:['点名罚站','按住右键给一辆车挂上穿墙号码牌，炮塔跟瞄。外卖机优先送到。'],
- atom:['蘑菇罐头','主炮命中敌车五次，下一发炸出蘑菇云。'],
+ atom:['蘑菇罐头','普通主炮增伤并炸出小蘑菇，每第三发打出大蘑菇。'],
  lift:['月球停车场','F 放飞附近敌车。学过飞行则用 G；浮空仍可被双方射击。'],
- giant:['面包发酵','装甲 ×3／10／30。长高、推倒砖墙，二级起也能撞碎实心工事。'],
+ giant:['面包发酵','车身长宽高 ×2／3.4／5，装甲 12／18／26 点。推倒砖墙，二级起也能撞碎实心工事。'],
  mini:['缩水洗车','缩小车体，跑得更快，主炮射速 +8／16／24%。和发酵二选一。']
 };
 export function makeRun(seed){
@@ -32,7 +32,7 @@ export function makeRun(seed){
  for(let x=-48;x<=48;x+=8)bricks.push([x,-8]);
  return {seed,blocks,bricks,grass,drops,sectors,bounds:{half:48,north:-320,south:40}};
 }
-export const newDriver=()=>({skills:{},buff:{},offers:[],round:-1,mark:-1,markUntil:0,pingReady:0,flight:0,fuel:1,liftReady:0,hits:0,swarm:-1,heat:0});
+export const newDriver=()=>({skills:{},buff:{},offers:[],round:-1,mark:-1,markUntil:0,pingReady:0,flight:0,fuel:1,liftReady:0,atomShots:0,heat:0});
 export const rank=(driver,id,xp)=>driver.skills[id]===undefined?0:1+Number(xp-driver.skills[id]>=12)+Number(xp-driver.skills[id]>=30);
 export function offer(d,sector,seed,slot){
  if(d.round===sector)return;

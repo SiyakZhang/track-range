@@ -14,11 +14,11 @@ function plumeTexture(){
 }
 export function createEffects(scene,ground,sound){
  const map=plumeTexture(),particles=[],wrecks=[];
- const waves=[],fireballs=[];
+ const waves=[],fireballs=[],clouds=[];
  const ring=new T.RingGeometry(.80,1,72);
  const globe=new T.IcosahedronGeometry(1,2);
- function wave(p,radius,duration){
-  const material=new T.MeshBasicMaterial({color:0xffe3ab,transparent:true,opacity:.58,side:T.DoubleSide,depthWrite:false});
+ function wave(p,radius,duration,color=0xffe3ab){
+  const material=new T.MeshBasicMaterial({color,transparent:true,opacity:.58,side:T.DoubleSide,depthWrite:false});
   const obj=new T.Mesh(ring,material);
   obj.position.set(p.x,ground(p.z,p.x)+.16,p.z);
   const slope=(ground(p.z+.1,p.x)-ground(p.z-.1,p.x))/.2;
@@ -44,7 +44,7 @@ export function createEffects(scene,ground,sound){
  function advance(list,dt,draw){
   for(let i=list.length-1;i>=0;i--){
    const fx=list[i];fx.age+=dt;
-   if(fx.age>=fx.duration){scene.remove(fx.obj);fx.obj.material.dispose();list.splice(i,1);continue}
+   if(fx.age>=fx.duration){scene.remove(fx.obj);if(fx.obj.isInstancedMesh)fx.obj.dispose();fx.obj.material.dispose();list.splice(i,1);continue}
    draw(fx,fx.age/fx.duration);
   }
  }
@@ -59,8 +59,8 @@ export function createEffects(scene,ground,sound){
  function impact(p,large=false){
   sound.burst(p,large?'wreck':'impact');
   const strength=large?2.8:1;
-  fireball(p,large?2.75:1.15,large?.90:.46);
-  wave(p,large?6.2:2.65,large?.84:.43);
+  fireball(p,large?3.6:1.45,large?1.1:.52);
+  wave(p,large?8.5:3.3,large?1:.5);
   if(large){
    for(let i=0;i<4;i++){
     const offset=new T.Vector3(Math.cos(i*1.7)*1.15,.6+i*.36,Math.sin(i*1.7)*.92);
@@ -85,7 +85,7 @@ export function createEffects(scene,ground,sound){
  }
  function blast(p,dir){
   sound.burst(p,'shot');
-  wave(p,6.8,.63);
+  wave(p,8.2,.7);
   fireball(p.clone().addScaledVector(dir,.45),.8,.16);
   puff(p,dir.clone().multiplyScalar(5),1.35,.09,0xffe8ac,true);
   for(let i=0;i<5;i++){
@@ -108,6 +108,15 @@ export function createEffects(scene,ground,sound){
  const traces=[],streak=new T.CylinderGeometry(.025,.025,1,4);
  function update(dt){
   advance(traces,dt,()=>{});
+  advance(clouds,dt,(fx,u)=>{
+   const rise=T.MathUtils.smoothstep(u,0,.23),spread=T.MathUtils.smoothstep(u,0,.65);
+   fx.obj.scale.setScalar(fx.scale*(.24+.76*rise+.13*spread));
+   fx.obj.position.y=fx.base+fx.scale*u*1.7;
+   fx.obj.material.opacity=1-T.MathUtils.smoothstep(u,.55,1);
+   const cooling=T.MathUtils.smoothstep(u,.12,.65);
+   fx.obj.material.color.setRGB(1-.55*cooling,.92-.43*cooling,.86-.31*cooling);
+   fx.obj.material.emissiveIntensity=1.8*(1-T.MathUtils.smoothstep(u,.03,.35));
+  });
   advance(waves,dt,(fx,u)=>{
    fx.obj.scale.setScalar(.3+fx.radius*(1-(1-u)**2));
    fx.obj.material.opacity=.62*(1-u)**1.35;
@@ -163,7 +172,7 @@ export function createEffects(scene,ground,sound){
  }
  function parry(p,outward){
   sound.burst(p,'parry');
-  fireball(p,.83,.16);
+  wave(p,4.5,.48,0x73edff);fireball(p,1.05,.22);
   for(let n=0;n<18;n++){
    const velocity=outward.clone().multiplyScalar(3+Math.random()*5);
    velocity.x+=(Math.random()-.5)*11;velocity.y+=(Math.random()-.25)*7;velocity.z+=(Math.random()-.5)*11;
@@ -190,15 +199,47 @@ export function createEffects(scene,ground,sound){
   puff(start,new T.Vector3(0,.2,0),.48,.09,0xffde9a,true);
  }
  function jet(p){
-  for(const x of [-1,1])puff(p.clone().add(new T.Vector3(x,0,0)),new T.Vector3(0,-7,0),.8,.35,0x65e5ff,true);
+  for(const x of [-1,1])puff(p.clone().add(new T.Vector3(x,0,0)),new T.Vector3(0,-11,0),1.05,.46,0x65e5ff,true);
  }
- function mushroom(p){
-  impact(p,true);wave(p,12,1.2);
-  for(let i=0;i<10;i++)puff(p.clone().add(new T.Vector3(0,i*.6,0)),new T.Vector3(0,2,0),2+i*.08,2.7,0x795e54);
-  for(let i=0;i<18;i++){
-   const a=i*Math.PI/9,radial=new T.Vector3(Math.cos(a),0,Math.sin(a));
-   puff(p.clone().addScaledVector(radial,2.5).add(new T.Vector3(0,6.6,0)),radial.multiplyScalar(1.4).add(new T.Vector3(0,2,0)),3.8,3.2,i%3?0x856757:0xed994d);
+ // Build a lobed cap above a narrow stalk so the silhouette survives the flash.
+ function mushroom(p,large=true){
+  const scale=large?2.5:.63,duration=large?8.5:2.4;
+  if(large){impact(p,true);wave(p,22,1.55);fireball(p,5.4,1.1)}
+  const lobes=new T.InstancedMesh(globe,new T.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:1,emissive:0xef621c,emissiveIntensity:1.8}),27);
+  const pose=new T.Object3D();let n=0;
+  function lobe(x,y,z,w,h,color){
+   pose.position.set(x,y,z);pose.scale.set(w,h,w);pose.rotation.y=n*.73;pose.updateMatrix();
+   lobes.setMatrixAt(n,pose.matrix);lobes.setColorAt(n++,new T.Color(color));
+  }
+  for(let i=0;i<6;i++)lobe(Math.sin(i)*.16,.6+i*1.05,0,.72+i*.07,1.1,i%2?0xae805e:0xb49478);
+  for(let i=0;i<14;i++){
+   const a=i*Math.PI/7;lobe(2.95*Math.cos(a),6.3+.2*Math.sin(3*a),2.95*Math.sin(a),1.7,1.13,i%3?0xb98f70:0xe4a164);
+  }
+  for(let i=0;i<6;i++){const a=i*Math.PI/3;lobe(1.8*Math.cos(a),7.2,1.8*Math.sin(a),1.9,1.2,0xd3ac8e)}
+  lobe(0,7.5,0,2.45,1.35,0xddb79b);
+  // Wisps around the lip soften the silhouette as the hot cap rolls outward.
+  for(let i=0;i<(large?12:5);i++){
+   const a=i*2.4,radial=new T.Vector3(Math.cos(a),0,Math.sin(a));
+   const lip=p.clone().addScaledVector(radial,scale*2.9);lip.y+=scale*5.8;
+   puff(lip,radial.multiplyScalar(scale*.95).add(new T.Vector3(0,scale*.8,0)),
+    scale*2.2,duration*.72,i%3?0x857568:0xb69c80);
+  }
+  lobes.name=large?'mushroom-large':'mushroom-small';lobes.position.copy(p);lobes.scale.setScalar(scale*.24);
+  scene.add(lobes);clouds.push({obj:lobes,age:0,duration,scale,base:p.y});
+ }
+ function lift(p){
+  wave(p,5,.8,0xbb84ff);
+  for(let i=0;i<8;i++){const a=i*Math.PI/4;
+   puff(p.clone().add(new T.Vector3(Math.cos(a)*2,0,Math.sin(a)*2)),new T.Vector3(0,5,0),.5,1,0xa685ff,true)}
+ }
+ function resizeBurst(p,growing){
+  wave(p,growing?9:3.6,.7,growing?0xffbf63:0x7df1c4);
+  for(let i=0;i<12;i++){
+   const a=i*Math.PI/6,dir=new T.Vector3(Math.cos(a),.2,Math.sin(a));
+   const at=p.clone().addScaledVector(dir,growing?1:3);at.y=ground(at.z,at.x)+.25;
+   puff(at,dir.multiplyScalar(growing?5:-3),growing?1.2:.55,.8,growing?0xb08e65:0x66dcba,!growing);
   }
  }
- return {jet,mushroom,baseBurst,smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
+ function parcel(p){wave(p,4.8,.55,0xffd68a);fireball(p,1.65,.35)}
+ return {resizeBurst,parcel,lift,jet,mushroom,baseBurst,smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
 }

@@ -68,7 +68,7 @@ const run=assault?makeRun(runSeed):null;
 const drivers=[newDriver(),newDriver()];
 let sector=0,sharedXp=0,footXp=0,issued=0,quota=0,engaged=false,spawnAt=0;
 const skill=(i,name)=>rank(drivers[i],name,sharedXp);
-const maxHp=i=>7*([1,3,10,30][skill(i,'giant')]);
+const maxHp=i=>[7,12,18,26][skill(i,'giant')];
 const stack=(i,k)=>drivers[i].buff[k]??0;
 const reloadFor=i=>2/(1+.16*stack(i,'reload')+.08*skill(i,'mini'));
 const blocks=run?run.blocks:operation?[...fieldBlocks.filter(b=>b[1]===dividerZ),...operation.blocks.map(([x,z])=>[x,z,8,8])]:fieldBlocks;
@@ -243,9 +243,12 @@ function spawnEnemy(x,z,i,ally=false){
  model.root.rotation.y=ally?0:defense?Math.PI:-Math.PI/2;
  const rigid=chassis(model,x,ground(z,x)+.86,z);
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.15,.42,1.38).setTranslation(0,.69,-.05).setDensity(0),rigid);
- (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z,x),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
+ const slot=ally&&run?[0,1,2,3].find(n=>!allies.some(a=>a.hp&&a.slot===n)):null;
+ (ally?allies:enemies).push({slot,model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z,x),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
 }
-if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true);spawnEnemy(-22,22,2,true)}
+const formation=[[-19,-9],[19,-7],[-11,9],[11,10]];
+if(run)formation.slice(0,3).forEach(([x,z],i)=>spawnEnemy(x,spawnZ+z,i,true));
+else if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true);spawnEnemy(-22,22,2,true)}
 if(operation)operation.guards.forEach(([x,z],i)=>spawnEnemy(x,z,i));
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
 const playerMaxHp=7;
@@ -329,8 +332,11 @@ function shot(pos,dir,friendly,source=friendly?player:null){
  const obj=mesh(shellGeo,0x645e53,...pos.toArray());
  const tracer=new T.Mesh(tracerGeometry,tracerMaterial);tracer.position.y=-.81;obj.add(tracer);
  obj.quaternion.setFromUnitVectors(v(0,1,0),dir);effects.flash(pos,dir);notifyFx('shot',pos,dir);
- const idx=source===buddy?1:0,d=drivers[idx],nuke=run&&friendly&&(source===player||source===buddy)&&d.hits>=5&&skill(idx,'atom');if(nuke)d.hits=0;
- shells.push({obj,nuke,velocity:dir.clone().multiplyScalar(friendly?playerShotSpeed:enemyShotSpeed),friendly,source,life:5});
+ const idx=source===buddy?1:0,d=drivers[idx];
+ const atom=run&&friendly&&source&&(source===player||source===buddy)?skill(idx,'atom'):0;
+ if(atom)d.atomShots=(d.atomShots+1)%3;
+ const nuke=atom>0&&d.atomShots===0;
+ shells.push({obj,nuke,atom,velocity:dir.clone().multiplyScalar(friendly?playerShotSpeed:enemyShotSpeed),friendly,source,life:5});
 }
 function finish(win){
  if(done)return;$('draft').hidden=true;outcome=win;done=true;fire=false;document.exitPointerLock?.();const d=document.querySelector('dialog');
@@ -376,12 +382,15 @@ function projectiles(){
   const footHit=foot?.strike(p,delta.clone().normalize(),hit?.timeOfImpact??delta.length());
   if(footHit!=null){
    p.addScaledVector(delta.clone().normalize(),footHit);
-   if(s.nuke)areaNuke(p,s.source===buddy?1:0);
+   if(s.drone){effects.parcel(p);notifyFx('parcel',p)}
+   if(s.nuke)areaNuke(p,s.atom);else if(s.atom)smallMushroom(p);
    foot.blast(p);effects.impact(p);notifyFx('impact',p);
    scene.remove(s.obj);shells.splice(i,1);continue}
   if(hit){
    p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);
-   if(s.nuke){areaNuke(p,s.source===buddy?1:0);scene.remove(s.obj);shells.splice(i,1);continue}
+   if(s.nuke){areaNuke(p,s.atom);scene.remove(s.obj);shells.splice(i,1);continue}
+   if(s.atom)smallMushroom(p);
+   if(s.drone){effects.parcel(p);notifyFx('parcel',p)}
    const handle=hit.collider.handle,owner=hit.collider.parent()?.handle,hitPlayer=owner===body.handle;
    if(!operation&&!s.friendly&&base&&handle===base.userData.collider.handle){
     baseHp=Math.max(0,baseHp-1);hitNotice='前哨正在受击';noticeUntil=t+2.5;
@@ -402,9 +411,7 @@ function projectiles(){
    if(s.friendly&&enemy?.hp===0){hitNotice='命中残骸';noticeUntil=t+1.8}
    if(s.friendly&&enemy?.hp>0&&(!s.order||s.order===enemy)){
     const result=armorHit(enemy.model,hit.normal,s.velocity);
-    enemy.hp=Math.max(0,Math.round((enemy.hp-(s.air?.7:s.drone?1:result.damage))*10)/10);destroyed=enemy.hp===0;
-    const idx=s.source===buddy?1:0;
-    if(run&&(s.source===player||s.source===buddy)&&!s.air&&!s.drone&&skill(idx,'atom'))drivers[idx].hits=Math.min(5,drivers[idx].hits+1);
+    enemy.hp=Math.max(0,Math.round((enemy.hp-(s.air?.7:s.drone?1:result.damage+(.2*(s.atom??0))))*10)/10);destroyed=enemy.hp===0;
     hitNotice=result.side+(destroyed?'击毁':'命中 · 敌装甲 '+enemy.hp+'/'+(enemy.maxHp??2));noticeUntil=t+1.8;
     if(destroyed){destroyVehicle(enemy.model);if(locked===enemy)locked=null}
    }
@@ -428,6 +435,7 @@ const rad=Math.PI/180;
 function applyDrive(model,gas,turn,brake){
  const rigid=model.rigid,pos=rigid.translation(),rot=new T.Quaternion().copy(rigid.rotation());
  const up=v(0,1,0).applyQuaternion(rot),forward=v(0,0,-1).applyQuaternion(rot),side=v(1,0,0).applyQuaternion(rot);
+ const ride=model.root.scale.x,footprint=Math.min(ride,1.35);
  const speed=v().copy(rigid.linvel()).dot(forward),reversing=gas*speed<-.35;
  model.throttle=T.MathUtils.damp(model.throttle,gas,brake||reversing?5:1.8,dt);
  model.steering=T.MathUtils.damp(model.steering,turn,3,dt);
@@ -442,9 +450,9 @@ function applyDrive(model,gas,turn,brake){
   model.belts[s]=T.MathUtils.damp(model.belts[s],target,brake||reversing?5:2.3,dt);
   model.touches[s]=false;
   for(const [i,z] of wheelStations.entries()){
-   const point=v(sign*1.36,0,z).multiplyScalar(model.root.scale.x).applyQuaternion(rot).add(pos);
-   const hit=world.castRay(new R.Ray(point,up.clone().negate()),1.32,true,undefined,undefined,undefined,rigid);
-   let distance=hit?.timeOfImpact??1.32,depth=0;
+   const point=v(sign*1.36,0,z).multiplyScalar(footprint).applyQuaternion(rot).add(pos);
+   const hit=world.castRay(new R.Ray(point,up.clone().negate()),1.32*ride,true,undefined,undefined,undefined,rigid);
+   let distance=hit?.timeOfImpact??1.32*ride,depth=0;
    if(hit?.collider.handle===terrainCollider.handle){
     const contact=point.clone().addScaledVector(up,-distance);
     depth=ground(contact.z,contact.x)-terrain.surfaceHeight(contact.x,contact.z);
@@ -511,11 +519,11 @@ const deck=new T.Box3(v(-1.4,-.35,-1.8),v(1.4,.53,2.1));
 function clearance(model=player){
  const start=model.gun.getWorldPosition(v());
  const dir=v(0,0,-1).applyQuaternion(model.gun.getWorldQuaternion(new T.Quaternion()));
- const hit=world.castShape(start,identity,dir,barrelProbe,0,2.72,true,undefined,undefined,undefined,model.rigid);
+ const hit=world.castShape(start,identity,dir,barrelProbe,0,2.72*model.root.scale.x,true,undefined,undefined,undefined,model.rigid);
  const localOrigin=model.root.worldToLocal(start.clone());
  const localDir=dir.clone().applyQuaternion(model.root.quaternion.clone().invert());
  const deckContact=new T.Ray(localOrigin,localDir).intersectBox(deck,v());
- return Math.min(hit?.time_of_impact??hit?.timeOfImpact??2.72,deckContact?localOrigin.distanceTo(deckContact):2.72);
+ return Math.min((hit?.time_of_impact??hit?.timeOfImpact??Infinity)/model.root.scale.x,deckContact?localOrigin.distanceTo(deckContact):2.72);
 }
 // Sweep small angular increments. If driving has already pushed the tube
 // against cover, allow rotations that increase the available clearance.
@@ -551,15 +559,16 @@ function sightDepth(eye,dir,rigid){
  const hit=world.castRay(new R.Ray(eye,dir),145,true,undefined,undefined,undefined,rigid);
  return foot?.rayHit(eye,dir,hit?.timeOfImpact??145)?.distance??hit?.timeOfImpact;
 }
+function chaseOffset(m,yaw){return v(Math.sin(yaw)*8,4.2,Math.cos(yaw)*8).multiplyScalar(Math.max(1,m.root.scale.x**.78))}
 function aim(){
  const p=player.root.position;
  const dir=v(-Math.sin(heading)*Math.cos(elevation),Math.sin(elevation),-Math.cos(heading)*Math.cos(elevation));
  cameraAnchor.lerp(p,1-Math.exp(-dt*8));
- camera.position.copy(cameraAnchor).add(v(Math.sin(heading)*8,4.2,Math.cos(heading)*8));
+ camera.position.copy(cameraAnchor).add(chaseOffset(player,heading));
  camera.lookAt(camera.position.clone().add(dir));camera.updateMatrixWorld();
  const sight=sightDepth(camera.position,dir,body);
  const aimPoint=markedAim(0,player,dir,camera.position.clone().addScaledVector(dir,sight??110),precise);
- if(run&&drivers[0].flight){if(fire)airFire(0,player,aimPoint.clone().sub(p).normalize());return}
+ if(run&&(drivers[0].flight||drivers[0].landing)){$('bore').hidden=true;$('lead').hidden=true;if(fire&&drivers[0].flight)airFire(0,player,aimPoint.clone().sub(p).normalize());return}
  const origin=player.gun.getWorldPosition(v());
  leadPoint=null;
  if(locked&&!spotted(player,locked))locked=null;
@@ -621,7 +630,8 @@ function thinkEnemy(e){
   const opGoal=operation?(e.ally?mission.markers()[0]:null):null;
   const attacker=run?[player,buddy].filter(m=>m?.rigid&&(m===player?hp>0:joined&&peerHp>0)).sort((a,b)=>p.distanceToSquared(a.root.position)-p.distanceToSquared(b.root.position))[0]:null;
   const dest=attacker?.root.position;
-  const goal=run?(e.ally?[dest?.x??0,(dest?.z??0)-10]:dest&&p.distanceTo(dest)<60?[dest.x,dest.z]:[e.x+(e.leg%2?4:-4),e.z]):operation?(opGoal?[opGoal.x,opGoal.z]:[e.x+(e.leg%2?5:-5),e.z]):gate?[gate.group.position.x,dividerZ+(breach?-16:12)]:stops[e.leg]??[e.lane===0?-5:e.lane===2?5:0,20];
+  const offset=e.ally&&run?formation[e.slot??0]:null;
+  const goal=run?(e.ally?[T.MathUtils.clamp((dest?.x??0)+offset[0],-bounds.half+5,bounds.half-5),(dest?.z??0)+offset[1]]:dest&&p.distanceTo(dest)<60?[dest.x,dest.z]:[e.x+(e.leg%2?4:-4),e.z]):operation?(opGoal?[opGoal.x,opGoal.z]:[e.x+(e.leg%2?5:-5),e.z]):gate?[gate.group.position.x,dividerZ+(breach?-16:12)]:stops[e.leg]??[e.lane===0?-5:e.lane===2?5:0,20];
   if(t<e.pauseUntil){e.brake=true;e.gas=e.turn=0;return}
   if(!e.path){
    e.path=navigate.route(p,...goal);e.cursor=0;e.lastMove=t;e.progress.copy(p);
@@ -703,7 +713,9 @@ function drawChoice(i){
    b.onclick=()=>{if(visiting){requestedCard=id;requestedRound=d.round}else awardChoice(0,id,d.round)};list.append(b)});
  }
  chooserKey=key;
- $('runKit').textContent=Object.keys(d.skills).map(k=>cards[k][0]+' '+skill(i,k)+'级'+(skill(i,k)<3?'（'+(sharedXp-d.skills[k])+'/'+(skill(i,k)===1?12:30)+'）':'')).join(' · ')+(d.flight?' · 电量 '+Math.ceil(d.fuel*100)+'%':'')+(d.hits>=5?' · 蘑菇已装填':'');
+ const pos=(i?buddy:player)?.root.position;
+ const altitude=pos?Math.round(pos.y-ground(pos.z,pos.x)):0;
+ $('runKit').textContent=Object.keys(d.skills).map(k=>cards[k][0]+' '+skill(i,k)+'级'+(skill(i,k)<3?'（'+(sharedXp-d.skills[k])+'/'+(skill(i,k)===1?12:30)+'）':'')).join(' · ')+(d.landing?' · 旋翼缓降':d.flight?' · 高度 '+altitude+' · 电量 '+Math.ceil(d.fuel*100)+'%':'')+('atom' in d.skills?(d.atomShots===2?' · 下一发：大蘑菇':' · 大蘑菇倒计数 '+(3-d.atomShots)):'');
 }
 function advanceRun(crew){
  replenishAllies();
@@ -758,13 +770,13 @@ function action(i,key){
  const d=drivers[i],m=i?buddy:player;if(!m?.rigid||d.offers.length)return;
  const rotor=skill(i,'rotor'),lift=skill(i,'lift');
  if(key==='F'&&rotor){
-  if(d.flight){d.flight=0;return}
-  if(d.fuel>.22){d.flight=Math.max(dt,t);d.alt=4}return;
+  if(d.flight){d.flight=0;d.landing=true;return}
+  if(d.fuel>.22){d.landing=false;d.flight=Math.max(dt,t);d.alt=12+rotor*2}return;
  }
  if(lift&&key===(rotor?'G':'F')&&t>=d.liftReady){
   const near=enemies.filter(e=>e.hp&&e.model.root.position.distanceTo(m.root.position)<36).sort((a,b)=>m.root.position.distanceTo(a.model.root.position)-m.root.position.distanceTo(b.model.root.position));
   const anchor=near[0]?.model.root.position;if(!anchor)return;
-  near.filter(e=>e.model.root.position.distanceTo(anchor)<15).slice(0,lift).forEach(e=>{e.floatEnd=t+2+lift;e.floatX=anchor.x;e.floatZ=anchor.z});
+  near.filter(e=>e.model.root.position.distanceTo(anchor)<15).slice(0,lift).forEach(e=>{effects.lift(e.model.root.position);notifyFx('lift',e.model.root.position);e.floatEnd=t+2+lift;e.floatX=anchor.x;e.floatZ=anchor.z});
   d.liftReady=t+10;return;
  }
 
@@ -774,17 +786,40 @@ function removeConcrete(cover){
   cover.alive=false;cover.parts.removeFromParent();world.removeCollider(cover.collider,true);
   const index=obstacles.indexOf(cover.obstacle);if(index>=0)obstacles.splice(index,1);
 }
+function showRotor(m,deployment){
+ if(!m||(!m.rotor&&!deployment))return;
+ if(!m.rotor){
+  const hub=new T.Group();m.turret.add(hub);hub.position.y=1.15;
+  box(0,-.24,0,.24,.56,.24,0x68625a,hub);
+  for(let n=0;n<4;n++){
+   const arm=new T.Group();hub.add(arm);arm.rotation.y=n*Math.PI/2+.35;
+   box(1.65,0,0,3.2,.055,.25,0x535e62,arm);
+   box(3.35,0,0,.24,.065,.26,0xffba45,arm);
+  }
+  m.rotor=hub;
+ }
+ m.rotor.visible=deployment>0;m.rotor.scale.set(Math.max(.01,deployment),1,Math.max(.01,deployment));
+}
 function runVehicle(i,m,input,yaw,dt){
  const d=drivers[i],giant=skill(i,'giant'),mini=skill(i,'mini');
  const cap=maxHp(i),old=m.capacity??7;
  if(cap!==old){if(i)peerHp=Math.ceil(peerHp/old*cap);else hp=Math.ceil(hp/old*cap);m.capacity=cap}
+ const scale=giant?[1,2,3.4,5][giant]:mini?[1,.76,.60,.48][mini]:1;
+ if(m.root.scale.x!==scale){
+  const oldScale=m.root.scale.x,pos=m.rigid.translation(),width=Math.min(scale,1.35);
+  // Lift the hull as it grows so the enlarged tracks start above the terrain.
+  if(scale>oldScale)m.rigid.setTranslation(v(pos.x,pos.y+.85*(scale-oldScale),pos.z),true);
+  m.root.scale.setScalar(scale);m.root.position.copy(m.rigid.translation());
+  effects.resizeBurst(m.root.position,giant>0);notifyFx(giant?'grow':'shrink',m.root.position);
+  m.rigid.collider(0).setHalfExtents(v(1.4*width,.4*scale,2.13*width));
+  m.rigid.collider(1)?.setHalfExtents(v(.105*scale,.105*scale,barrelLength/2*scale));
+  syncBarrelCollider(m,i?m.barrel:barrelCollider);
+ }
  if(giant){
-  // Grow vertically, keeping the turning footprint of the original chassis.
-  m.root.scale.y=1+giant*.20;
   const p=m.root.position;
   const tip=m.gun.localToWorld(v(0,0,-barrelLength));
   function touching(x,z,w,d,top){
-   return (p.y<top+1&&Math.abs(p.x-x)<w/2+2.6&&Math.abs(p.z-z)<d/2+2.6)||
+   return (p.y-.5*scale<top+1&&Math.abs(p.x-x)<w/2+1.6*scale&&Math.abs(p.z-z)<d/2+2.4*scale)||
     (tip.y<=top+.2&&Math.abs(tip.x-x)<=w/2+.3&&Math.abs(tip.z-z)<=d/2+.3);
   }
   const concrete=giant>=2?concreteCover.filter(c=>c.alive&&touching(c.x,c.z,c.w,c.d,c.top)):[];
@@ -793,19 +828,35 @@ function runVehicle(i,m,input,yaw,dt){
   for(const w of crushed){w.alive=false;effects.rubble(w.group.position);notifyFx('rubble',w.group.position);w.group.removeFromParent();world.removeCollider(w.collider,true)}
   if(crushed.length||concrete.length){navigate=navigationGrid();for(const e of [...enemies,...allies])e.path=null}
  }
- const scale=mini?[1,.76,.60,.48][mini]:1;
- if(m.root.scale.x!==scale){m.root.scale.setScalar(scale);m.rigid.collider(0).setHalfExtents(v(1.4*scale,.4*scale,2.13*scale));m.rigid.collider(1)?.setHalfExtents(v(.105*scale,.105*scale,barrelLength/2*scale))}
  m.pace=(1+.17*stack(i,'engine')+.38*mini)/(1+.20*giant);m.spring=stack(i,'spring');
- if(!d.flight){d.fuel=Math.min(1,d.fuel+dt*.047);return false}
- const level=skill(i,'rotor');d.fuel=Math.max(0,d.fuel-dt/(10+4*(level-1)));
- if(!d.fuel){d.flight=0;return false}
- const spin=Math.min(1,(t-d.flight)/.65);m.turret.rotation.y+=dt*26*spin;m.gun.rotation.x=0;
- d.alt=T.MathUtils.clamp(d.alt+dt*(Number(input.includes('Space'))-Number(input.includes('ControlLeft')||input.includes('ControlRight')))*7,2,15);
- const p=m.rigid.translation(),dy=ground(p.z,p.x)+d.alt-p.y;
+ if(!d.flight&&!d.landing){showRotor(m,0);d.fuel=Math.min(1,d.fuel+dt*.047);return false}
+ const level=skill(i,'rotor'),p=m.rigid.translation(),height=p.y-ground(p.z,p.x);
+ if(d.flight){
+  d.fuel=Math.max(0,d.fuel-dt/(16+4*level));
+  if(!d.fuel){d.flight=0;d.landing=true}
+ }
+ if(d.landing&&height<1.1*scale){d.landing=false;showRotor(m,0);return false}
+ const spin=d.landing?1:Math.min(1,(t-d.flight)/.65);
+ showRotor(m,spin);
+ m.turret.rotation.y+=dt*(30+3*level)*spin;m.gun.rotation.x=0;
+ const climb=Number(input.includes('Space'))-Number(input.includes('ControlLeft')||input.includes('ControlRight'));
+ d.alt=T.MathUtils.clamp(d.alt+dt*climb*14,2,30+level*8);
  const forward=Number(input.includes('KeyW'))-Number(input.includes('KeyS')),side=Number(input.includes('KeyD'))-Number(input.includes('KeyA'));
- const speed=(9+level*2)*spin,vel=m.rigid.linvel();
- m.rigid.setLinvel(v(T.MathUtils.lerp(vel.x,(-Math.sin(yaw)*forward+Math.cos(yaw)*side)*speed,.08),spin<.8?vel.y:T.MathUtils.clamp(dy*3,-5,7),T.MathUtils.lerp(vel.z,(-Math.cos(yaw)*forward-Math.sin(yaw)*side)*speed,.08)),true);
- m.rigid.setAngvel(v(),true);if(spin>.8&&Math.floor(t*60)%5===0)effects.jet(m.root.position);
+ const stick=Math.max(1,Math.hypot(forward,side)),speed=(12+level*2)*spin/stick,vel=m.rigid.linvel();
+ const vertical=d.landing?-Math.min(8,Math.max(1.6,height*.9)):T.MathUtils.clamp((d.alt-height)*2,-9,14);
+ const vx=T.MathUtils.damp(vel.x,(-Math.sin(yaw)*forward+Math.cos(yaw)*side)*speed,2,dt);
+ const vz=T.MathUtils.damp(vel.z,(-Math.cos(yaw)*forward-Math.sin(yaw)*side)*speed,2,dt);
+ const margin=2*scale;
+ m.rigid.setLinvel(v(T.MathUtils.clamp(vx,-bounds.half+margin-p.x,bounds.half-margin-p.x),
+  spin<.8?vel.y:T.MathUtils.damp(vel.y,vertical+.27,5,dt),
+  T.MathUtils.clamp(vz,bounds.north+margin-p.z,bounds.south-margin-p.z)),true);
+ // Bank into the pilot's input and turn the fuselage independently of the rotor.
+ const desired=new T.Quaternion().setFromEuler(new T.Euler(-forward*.21*spin,yaw,-side*.32*spin,'YXZ'));
+ const error=desired.multiply(new T.Quaternion().copy(m.rigid.rotation()).invert());
+ const sign=error.w<0?-1:1;
+ m.rigid.setAngvel(v(error.x,error.y,error.z).multiplyScalar(5*sign*spin),true);
+ m.touches.fill(false);
+ if(spin>.8&&Math.floor(t*60)%5===0)effects.jet(m.root.position);
  return true;
 }
 function airFire(i,m,dir){
@@ -814,13 +865,14 @@ function airFire(i,m,dir){
  shells.push({obj,velocity:dir.clone().multiplyScalar(102),friendly:true,source:m,air:true,life:1.6});
  effects.smallArms(p,p.clone().addScaledVector(dir,2));d.burst=(d.burst??0)+1;d.heat=t+(d.burst%3===0?1.9:.14);
 }
-function areaNuke(p,i){
- const k=skill(i,'atom');effects.mushroom(p);notifyFx('mushroom',p);
+function smallMushroom(p){effects.mushroom(p,false);notifyFx('smallMushroom',p)}
+function areaNuke(p,k){
+ effects.mushroom(p);notifyFx('mushroom',p);
  for(const e of enemies){
-  const r=e.model.root.position.distanceTo(p);if(!e.hp||r>8+2*k)continue;
-  e.hp=Math.max(0,e.hp-(r<5?4:2));if(!e.hp){destroyVehicle(e.model);if(locked===e)locked=null}
+  const r=e.model.root.position.distanceTo(p);if(!e.hp||r>6+2*k)continue;
+  e.hp=Math.max(0,Math.round((e.hp-(r<3?3+.3*k:1+.25*k))*10)/10);if(!e.hp){destroyVehicle(e.model);if(locked===e)locked=null}
  }
- for(const w of walls)if(w.alive&&w.group.position.distanceTo(p)<9+2*k){w.alive=false;w.group.removeFromParent();world.removeCollider(w.collider,true)}
+ for(const w of walls)if(w.alive&&w.group.position.distanceTo(p)<5+k){w.alive=false;w.group.removeFromParent();world.removeCollider(w.collider,true)}
  navigate=navigationGrid();for(const e of [...enemies,...allies])e.path=null;
 }
 function replenishAllies(){
@@ -905,11 +957,11 @@ function peerAim(){
  peerCooldown=Math.max(0,peerCooldown-dt);
  peerAnchor.lerp(m.root.position,1-Math.exp(-dt*8));
  const dir=v(-Math.sin(c.heading)*Math.cos(c.elevation),Math.sin(c.elevation),-Math.cos(c.heading)*Math.cos(c.elevation));
- const eye=peerAnchor.clone().add(v(Math.sin(c.heading)*8,4.2,Math.cos(c.heading)*8));
+ const eye=peerAnchor.clone().add(chaseOffset(m,c.heading));
  const sight=sightDepth(eye,dir,m.rigid);
  const origin=m.gun.getWorldPosition(v());
  const aimPoint=markedAim(1,m,dir,eye.addScaledVector(dir,sight??110),c.precise);
- if(run&&drivers[1].flight){if(c.fire&&t-lastInput<.6)airFire(1,m,aimPoint.clone().sub(m.root.position).normalize());return}
+ if(run&&(drivers[1].flight||drivers[1].landing)){peerMarker=null;peerImpact=null;if(drivers[1].flight&&c.fire&&t-lastInput<.6)airFire(1,m,aimPoint.clone().sub(m.root.position).normalize());return}
  const local=aimPoint.sub(origin).normalize().applyQuaternion(m.root.quaternion.clone().invert());
  turnBarrel(Math.atan2(-local.x,-local.z),T.MathUtils.clamp(Math.asin(local.y),-.32,.64),m,c.yaw,c.pitch);
  const bore=v(0,0,-1).applyQuaternion(m.gun.getWorldQuaternion(new T.Quaternion()));
@@ -938,7 +990,7 @@ function copyPose(m,data){
  m.root.scale.setScalar(data[10]??1);m.root.scale.y=data[11]??m.root.scale.x;m.revealedUntil=data[9]??0;
  m.root.position.fromArray(data[0]);m.root.quaternion.fromArray(data[1]);m.turret.rotation.y=data[2];m.gun.rotation.x=data[3];
  data[6].forEach((y,i)=>m.wheels[i].position.y=y);
- animateTracks(m,...data[5],.05);terrain.print(m,[true,true]);
+ animateTracks(m,...data[5],.05);terrain.print(m,m.rotor?.visible?[false,false]:[true,true]);
  for(const part of m.gun.children)part.position.z=data[7]<.46?.20*Math.sin(Math.PI*data[7]/.46):0;
  if(data[4]===0&&!m.burned){m.burned=true;effects.wreck(m,()=>{})}
 }
@@ -952,6 +1004,9 @@ function receiveState(s){
   previousYaw=yaw;previousPitch=pitch;
  }
  if(run&&s.runState){const r=s.runState;r.concrete?.forEach((alive,i)=>{if(!alive)removeConcrete(concreteCover[i])});sector=r.sector;sharedXp=r.sharedXp;quota=r.quota;issued=r.issued;engaged=r.engaged;drivers[0]=r.drivers[0];drivers[1]=r.drivers[1];peerHp=s.peerHp;drawChoice(1)}
+ if(run)for(const [i,m] of [player,buddy].entries()){
+  const d=drivers[i];showRotor(m,d.landing?1:d.flight?T.MathUtils.clamp((s.arcade.t-d.flight)/.65,0,1):0);
+ }
  copyPose(player,s.host);copyPose(buddy,s.peer);
  if(mission&&s.operationState)mission.receive(s.operationState);
  if(baseGun&&s.gunPose){[gunMount.rotation.y,baseGun.rotation.x]=s.gunPose}
@@ -974,7 +1029,10 @@ function receiveState(s){
   if(kind==='parry')effects.parry(v().fromArray(p),v().fromArray(d));
   if(kind==='smallArms'||kind==='baseBurst')effects[kind](v().fromArray(p),v().fromArray(d));
   if(kind==='rubble')effects.rubble(v().fromArray(p));
-  if(kind==='mushroom')effects[kind](v().fromArray(p));
+  if(kind==='mushroom'||kind==='lift')effects[kind](v().fromArray(p));
+  if(kind==='parcel')effects.parcel(v().fromArray(p));
+  if(kind==='grow'||kind==='shrink')effects.resizeBurst(v().fromArray(p),kind==='grow');
+  if(kind==='smallMushroom')effects.mushroom(v().fromArray(p),false);
   if(kind==='impact')effects.impact(v().fromArray(p));
  }
  $('mission').textContent=s.mission;
@@ -988,7 +1046,7 @@ const room=roomLink(startBuddy,()=>{
  if(!hp&&!done)finish(false);
 },m=>{
  if(!Array.isArray(m.keys)||![m.heading,m.elevation,m.yaw,m.pitch].every(Number.isFinite))return;
- peerInput={precise:m.precise===true,keys:m.keys.slice(0,8),heading:m.heading,elevation:T.MathUtils.clamp(m.elevation,-.7,.48),fire:m.fire===true,yaw:T.MathUtils.clamp(m.yaw,10,50),pitch:T.MathUtils.clamp(m.pitch,5,28)};
+ peerInput={precise:m.precise===true,keys:m.keys.slice(0,8),heading:m.heading,elevation:T.MathUtils.clamp(m.elevation,drivers[1].flight?-1.36:-.7,.48),fire:m.fire===true,yaw:T.MathUtils.clamp(m.yaw,10,50),pitch:T.MathUtils.clamp(m.pitch,5,28)};
  if(Number.isSafeInteger(m.defensePress)&&m.defensePress>peerPress){peerPress=m.defensePress;if(peerHp>0&&!done)arcade?.activate(1,t)}
  if(run&&peerHp>0){
   awardChoice(1,m.choice,m.round);
@@ -1002,8 +1060,8 @@ function guestTick(){
  if(run&&Math.floor(performance.now()*.06)%5===0)for(const [i,m] of [player,buddy].entries())if(m&&drivers[i].flight)effects.jet(m.root.position);
  cameraAnchor.lerp(local.root.position,1-Math.exp(-8*dt));
  const dir=v(-Math.sin(heading)*Math.cos(elevation),Math.sin(elevation),-Math.cos(heading)*Math.cos(elevation));
- camera.position.copy(cameraAnchor).add(v(Math.sin(heading)*8,4.2,Math.cos(heading)*8));camera.lookAt(camera.position.clone().add(dir));camera.updateMatrixWorld();
- if(lastState.peerMarker)place('bore',v().fromArray(lastState.peerMarker));
+ camera.position.copy(cameraAnchor).add(chaseOffset(local,heading));camera.lookAt(camera.position.clone().add(dir));camera.updateMatrixWorld();
+ if(lastState.peerMarker)place('bore',v().fromArray(lastState.peerMarker));else $('bore').hidden=true;
  if(locked&&!spotted(buddy,locked))locked=null;
  if(locked?.hp>0){const flight=buddy.root.position.distanceTo(locked.model.root.position)/playerShotSpeed;place('lead',locked.model.root.position.clone().addScaledVector(locked.motion,flight).add(v(0,.4+1.5*flight*flight,0)))}else $('lead').hidden=true;
  if(lastState.peerImpact)place('impact',v().fromArray(lastState.peerImpact));else $('impact').hidden=true;sun.position.copy(local.root.position).add(v(-28,55,18));sun.target.position.copy(local.root.position);
@@ -1037,7 +1095,7 @@ canvas.addEventListener('mousedown',e=>{if(done||e.button!==0)return;if(document
 addEventListener('mouseup',()=>fire=false);
 document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==canvas){fire=false;keys.clear()}});
 addEventListener('blur',()=>{keys.clear();fire=false});
-addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){const sensitivity=precise ? .42 : 1;heading-=e.movementX*.0024*sensitivity;elevation=T.MathUtils.clamp(elevation-e.movementY*.002*sensitivity,-.7,.48)}});
+addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){const sensitivity=precise ? .42 : 1;heading-=e.movementX*.0024*sensitivity;elevation=T.MathUtils.clamp(elevation-e.movementY*.002*sensitivity,drivers[visiting?1:0].flight?-1.36:-.7,.48)}});
 addEventListener('keydown',e=>{
  if(!e.repeat&&e.code==='KeyM'){toggleMap(mapPanel.hidden);e.preventDefault();return}
  if(!mapPanel.hidden){if(e.code==='Escape')toggleMap(false);return}

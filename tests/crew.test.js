@@ -56,8 +56,8 @@ function fixture(){
      airFire(0,player,v(0,0,-1));check(shells.at(-1)?.air,'air burst');action(0,'F');check(!d.flight,'landing');
     }
     if('atom' in d.skills){
-     d.hits=5;shot(near.clone().add(v(0,0,4)),v(0,0,-1),true,player);
-     check(shells.at(-1).nuke&&d.hits===0,'charged shell');const oldHp=target.hp;
+     d.atomShots=2;shot(near.clone().add(v(0,0,4)),v(0,0,-1),true,player);
+     check(shells.at(-1).nuke&&d.atomShots===0,'charged shell');const oldHp=target.hp;
      for(let j=0;j<12;j++)projectiles();check(target.hp<oldHp,'blast damage');
     }
     if(zone===2){
@@ -101,6 +101,36 @@ function fixture(){
     const parcel=shells.find(s=>s.drone);if(parcel)return {marked,delivered:enemies.indexOf(parcel.order)};
    }
    return {marked,delivered:-1};
+  },
+  mushroomCycle(){
+   world.step();
+   const d=drivers[0];d.skills.atom=0;const order=[];
+   for(let j=0;j<6;j++){shot(v(0,6,12),v(0,-1,0),true,player);order.push(shells.at(-1).nuke);for(let n=0;n<40;n++)projectiles()}
+   const count=name=>scene.children.filter(o=>o.name===name).length,initial=[count('mushroom-small'),count('mushroom-large')];
+   for(let j=0;j<180;j++)effects.update(dt);
+   const lingering=[count('mushroom-small'),count('mushroom-large')];for(let j=0;j<360;j++)effects.update(dt);
+   return {order,initial,lingering,remaining:count('mushroom-large')};
+  },
+  helicopterTrial(){
+   const d=drivers[0];d.skills.rotor=sharedXp;d.offers=[];action(0,'F');
+   function frames(n,input){
+    for(let j=0;j<n;j++){
+     t+=dt;if(!runVehicle(0,player,input,0,dt))applyDrive(player,0,0,true);
+     world.step();syncVehicle(player);
+    }
+   }
+   frames(250,['Space','KeyD']);const peak=player.root.position.y,bank=player.root.rotation.z,deployed=player.rotor.visible;
+   frames(120,[]);const drift=Math.hypot(body.linvel().x,body.linvel().z),hover=player.root.position.y;
+   action(0,'F');frames(650,[]);return {peak,bank,deployed,drift,hover,landed:!d.landing&&!player.rotor.visible,y:player.root.position.y};
+  },
+  openingFormation(){
+   let gap=Infinity;
+   for(let j=0;j<900;j++){
+    tick();
+    const pts=[player,...allies.map(a=>a.model)].map(m=>m.root.position);
+    for(let n=0;n<pts.length;n++)for(let k=n+1;k<pts.length;k++)gap=Math.min(gap,pts[n].distanceTo(pts[k]));
+   }
+   return gap;
   },
   driveThroughConcrete(){
    const c=concreteCover[0],at=v(c.x,ground(c.z+10,c.x)+1,c.z+10);
@@ -358,6 +388,18 @@ test('LAN crew and defense objectives',async t=>{
    const unmarked=await h.evaluate(()=>window.probe.courier(1,false,null));assert.deepEqual(unmarked.flights,[false]);
    const size=await h.evaluate(()=>window.probe.sizing());assert.ok(size.wallGone&&size.tall>1&&size.small<size.width&&size.reload<2);
    await h.close();
+  });
+  await t.test('every third main gun shot blooms large even on ground impacts',async()=>{
+   const h=await open(origin+'?level=assault&seed=10');
+   const result=await h.evaluate(()=>window.probe.mushroomCycle());
+   assert.deepEqual(result,{order:[false,false,true,false,false,true],initial:[4,2],lingering:[0,2],remaining:0});await h.close();
+  });
+  await t.test('rotor climbs, banks, holds a hover and lands under power',async()=>{
+   const h=await open(origin+'?level=assault&seed=31');const r=await h.evaluate(()=>window.probe.helicopterTrial());
+   assert.ok(r.peak>32&&Math.abs(r.bank)>.15&&r.deployed&&r.drift<1&&r.hover>35&&r.landed&&r.y<2,JSON.stringify(r));await h.close();
+  });
+  await t.test('opening escort holds separate formation positions',async()=>{
+   const h=await open(origin+'?level=assault&seed=31');const gap=await h.evaluate(()=>window.probe.openingFormation());assert.ok(gap>6,'gap '+gap);await h.close();
   });
   await t.test('rank two giant drives through a concrete emplacement on tracks',async()=>{
    const h=await open(origin+'?level=assault&seed=31');
