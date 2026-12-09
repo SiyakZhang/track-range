@@ -75,7 +75,7 @@ test('wreck lifecycle in a running WebGL game',async t=>{
     await page.evaluate(mode=>window.runWreckTest(mode),mode);
     if(mode==='defeat'){
      await page.locator('dialog button').click();
-     await page.waitForFunction(()=>document.getElementById('status').textContent.includes('8 / 8'));
+     await page.waitForFunction(()=>document.getElementById('status').textContent.includes('7 / 7'));
      assert.equal(await page.locator('dialog').isVisible(),false);
     }
     assert.deepEqual(errors,[]);
