@@ -119,9 +119,17 @@ function fixture(){
      world.step();syncVehicle(player);
     }
    }
-   frames(250,['Space','KeyD']);const peak=player.root.position.y,bank=player.root.rotation.z,deployed=player.rotor.visible;
+   const parts=player.turret.children.length;frames(250,['Space','KeyD']);const peak=player.root.position.y,bank=player.root.rotation.z,deployed=Math.abs(player.turret.rotation.y)>Math.PI*8&&player.turret.children.length===parts;
    frames(120,[]);const drift=Math.hypot(body.linvel().x,body.linvel().z),hover=player.root.position.y;
-   action(0,'F');frames(650,[]);return {peak,bank,deployed,drift,hover,landed:!d.landing&&!player.rotor.visible,y:player.root.position.y};
+   action(0,'F');frames(650,[]);return {peak,bank,deployed,drift,hover,landed:!d.landing&&!d.flight,y:player.root.position.y};
+  },
+  assaultFirefight(){
+   world.step();
+   let volleys=0;effects.smallArms=()=>{volleys++};
+   const friends=foot.troops.filter(u=>u.friendly),foes=foot.troops.filter(u=>!u.friendly);
+   const soldier=foes[0];foot.damage(soldier);foot.damage(soldier);let respawned=false;
+   for(let i=0;i<900;i++){foot.update(i*dt,dt,[],[player]);if(soldier.hp>0)respawned=true}
+   foot.render();return {friends:friends.length,foes:foes.length,volleys,respawned,snapshot:foot.snapshot().length};
   },
   openingFormation(){
    let gap=Infinity;
@@ -397,6 +405,14 @@ test('LAN crew and defense objectives',async t=>{
   await t.test('rotor climbs, banks, holds a hover and lands under power',async()=>{
    const h=await open(origin+'?level=assault&seed=31');const r=await h.evaluate(()=>window.probe.helicopterTrial());
    assert.ok(r.peak>32&&Math.abs(r.bank)>.15&&r.deployed&&r.drift<1&&r.hover>35&&r.landed&&r.y<2,JSON.stringify(r));await h.close();
+  });
+  await t.test('assault frontline squads exchange fire and replace casualties',async()=>{
+   const h=await open(origin+'?level=assault&seed=292');
+   const r=await h.evaluate(()=>window.probe.assaultFirefight());
+   assert.equal(r.friends,16);assert.equal(r.foes,24);assert.ok(r.volleys>0&&r.respawned&&r.snapshot===40,JSON.stringify(r));
+   const first=await h.evaluate(()=>window.probe.expedition().seed);
+   await h.keyboard.press('r');await h.waitForFunction(seed=>window.probe&&window.probe.expedition().seed!==seed,first);
+   await h.close();
   });
   await t.test('opening escort holds separate formation positions',async()=>{
    const h=await open(origin+'?level=assault&seed=31');const gap=await h.evaluate(()=>window.probe.openingFormation());assert.ok(gap>6,'gap '+gap);await h.close();

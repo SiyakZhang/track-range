@@ -2,7 +2,7 @@ import {Vector3} from 'three';
 
 // A single engine loop and short, spatialized bursts share one output bus.
 export function battlefieldAudio(camera){
- let ctx,master,engine,level,noise;
+ let ctx,master,engine,level,noise,nextRifle=0;
  const offset=new Vector3(),right=new Vector3();
  async function enable(){
   if(!ctx){
@@ -24,15 +24,20 @@ export function battlefieldAudio(camera){
   if(ctx?.state!=='running'||document.hidden)return;
   offset.copy(point).sub(camera.position);
   const distance=offset.length(),now=ctx.currentTime+Math.min(.25,distance/320);
+  const rifle=kind==='rifle';
+  if(rifle){
+   if(distance>110||ctx.currentTime<nextRifle)return;
+   nextRifle=ctx.currentTime+.065;
+  }
   right.set(1,0,0).applyQuaternion(camera.quaternion);
   const pan=ctx.createStereoPanner();pan.pan.value=offset.normalize().dot(right)*.9;
-  const duration=kind==='baseGun'?.10:kind==='parry'?.17:kind==='wreck'?.86:kind==='shot'?.40:.25;
+  const duration=rifle?.085:kind==='baseGun'?.10:kind==='parry'?.17:kind==='wreck'?.86:kind==='shot'?.40:.25;
   const filter=ctx.createBiquadFilter();filter.type='lowpass';
-  filter.frequency.setValueAtTime((kind==='parry'?5800:kind==='shot'?2400:1500)/(1+distance*.019),now);
+  filter.frequency.setValueAtTime((rifle?3600:kind==='parry'?5800:kind==='shot'?2400:1500)/(1+distance*.019),now);
   filter.frequency.exponentialRampToValueAtTime(100,now+duration);
   const envelope=ctx.createGain();
   envelope.gain.setValueAtTime(.001,now);
-  envelope.gain.exponentialRampToValueAtTime((kind==='baseGun'?.38:.84)/(1+distance*.044),now+.009);
+  envelope.gain.exponentialRampToValueAtTime((rifle?.24:kind==='baseGun'?.38:.84)/(1+distance*.044),now+.009);
   envelope.gain.exponentialRampToValueAtTime(.001,now+duration);
   const source=ctx.createBufferSource();source.buffer=noise;
   source.connect(filter).connect(envelope).connect(pan).connect(master);

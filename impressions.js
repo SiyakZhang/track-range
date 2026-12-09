@@ -3,9 +3,23 @@ import * as T from 'three';
 
 // Tiles remain two triangles until a track touches them. Each edited tile keeps
 // a shared world-space sampling grid so impressions also meet across its edges.
-export function createTracks(scene,height,bounds={half:32,north:-108,south:40},valley=false){
+export function createTracks(scene,height,bounds={half:32,north:-108,south:40},valley=false,assault=false){
  const tileSize=4, cells=40, step=tileSize/cells;
  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.97});
+ // A repeatable dust/gravel texture gives the large clear lanes ground detail
+ // without adding meshes or obstacles. Track deformations retain these UVs.
+ if(assault){
+  const side=128,data=new Uint8Array(side*side*4);let noise=12391;
+  for(let i=0;i<data.length;i+=4){
+   noise=(Math.imul(noise,1664525)+1013904223)>>>0;
+   const value=204+(noise>>>27)-(noise%67===0?45:0);
+   data[i]=value;data[i+1]=value;data[i+2]=value;data[i+3]=255;
+  }
+  const map=new T.DataTexture(data,side,side);map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.generateMipmaps=true;map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true;
+  material.map=map;
+ }
+ const dirt=new T.Color(0x76634d),burnt=new T.Color(0x594c41);
  const base=new T.Color(0xbf9264);
  const shoulder=new T.Color(0x97916b),road=new T.Color(0xc7a77c),tint=new T.Color();
  function paint(x,z,out){
@@ -15,6 +29,12 @@ export function createTracks(scene,height,bounds={half:32,north:-108,south:40},v
    const verge=T.MathUtils.smoothstep(Math.abs(x-center),9,34);
    out.copy(road).lerp(shoulder,verge*(.76+.17*Math.sin(z*.12+x*.08)));
    out.multiplyScalar(.97+.04*Math.sin(x*.34+Math.cos(z*.18)));
+  }
+  if(assault){
+   const weather=.5+.5*Math.sin(x*.22+z*.14+2*Math.sin(z*.067));
+   out.lerp(dirt,.28+.42*weather);
+   const wheelTrack=Math.abs(Math.abs(x)-16-1.4*Math.sin(z*.07));
+   out.lerp(burnt,.27*(1-T.MathUtils.smoothstep(wheelTrack,1,4)));
   }
   return out;
  }

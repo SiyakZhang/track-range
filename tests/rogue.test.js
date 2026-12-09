@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import {cards,makeRun,newDriver,offer,rank} from '../rogue.js';
 
@@ -7,7 +7,7 @@ test('seeded expedition preserves breach lanes and per-sector supplies',()=>{
   const map=makeRun(seed);
   assert.deepEqual(map,makeRun(seed));
   assert.equal(map.sectors.length,3);
-  assert.equal(map.drops.length,15);
+  assert.equal(map.drops.length,21);
   assert.ok(map.blocks.every(([x])=>Math.abs(x)!==16));
   assert.ok(map.bricks.filter(([,z])=>z!==-8).every(([x])=>Math.abs(x)!==16));
  }
@@ -27,7 +27,8 @@ test('new cards grow from acquisition XP; paired choices respect size exclusion'
 test('4096 expeditions reserve two full-width lanes and one crossing in every sector',()=>{
  for(let seed=0;seed<4096;seed++){
   const map=makeRun(Math.imul(seed,2654435761)>>>0);
-  assert.ok(map.drops.every(([id])=>id!=='drone'));
+  assert.equal(map.drops.filter(([id])=>id==='repair').length,9);
+  for(const [,x,z] of map.drops)assert.ok([...map.blocks,...map.bricks].every(([bx,bz])=>Math.abs(x-bx)>5.4||Math.abs(z-bz)>5.4));
   const cover=[...map.blocks,...map.bricks.filter(([,z])=>z!==-8)];
   for(const {z} of map.sectors){
    const local=cover.filter(([,depth])=>depth<=z&&depth>=z-72);

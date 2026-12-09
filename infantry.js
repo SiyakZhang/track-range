@@ -1,13 +1,16 @@
 import * as T from 'three';
 
 // Squads share their simulation with the host. Their bodies never obstruct a barrel.
-export function createInfantry(scene,box,ground,clear,walkable,flash,route,front=()=>0){
+export function createInfantry(scene,box,ground,clear,walkable,flash,route,front=()=>0,assault=false){
  const troops=[];
  const rearPads=[[-44,-72],[-32,-84],[-18,-72],[-8,-84],[0,-72],[16,-84],[25,-73],[37,-88],[46,-70],[56,-88]];
-
- for(const friendly of [true,false])for(let i=0;i<(friendly?6:rearPads.length);i++){
-  const side=i%2?1:-1,[x,z]=friendly?[side*(5+(i>>1)*5),18+i]:rearPads[i];
-  const root=new T.Group();scene.add(root);
+ function squads(count,depth){
+  return Array.from({length:count},(_,i)=>[(i%2?16:-16)+((i>>1)%2?1:-1)*.9,depth(i)-Math.floor(i/4)*3]);
+ }
+ const friendlyPads=assault?squads(16,i=>i<8?12:-19):Array.from({length:6},(_,i)=>[(i%2?1:-1)*(5+(i>>1)*5),18+i]);
+ const hostilePads=assault?squads(24,i=>i<12?-46:-65):rearPads;
+ for(const friendly of [true,false])for(const [i,[x,z]] of (friendly?friendlyPads:hostilePads).entries()){
+  const root=new T.Group();if(!assault)scene.add(root);
   const coat=friendly?0x506d54:0x935c53;
   box(0,.99,0,.42,.62,.30,coat,root);
   box(0,1.47,0,.27,.28,.24,0xb58b6d,root);
@@ -15,8 +18,25 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route,front
   box(.21,1.08,-.22,.15,.15,.65,0x424849,root);
   const legs=[-.12,.12].map(dx=>box(dx,.36,0,.15,.69,.18,0x484d43,root));
   root.position.set(x,ground(z,x),z);
-  troops.push({friendly,root,legs,home:x,spawnZ:z,path:[],planAt:0,leg:0,hp:2,delay:i*.28,fallen:0});
+  troops.push({friendly,root,legs,home:x,spawnZ:z,path:[],planAt:assault?i*.09:0,leg:0,hp:2,delay:i*.28,fallen:0});
  }
+ const parts=troops[0].root.children.length;
+ const batch=assault?new T.InstancedMesh(troops[0].root.children[0].geometry,
+  new T.MeshStandardMaterial({roughness:.95}),troops.length*parts):null;
+ const hidden=new T.Matrix4().makeScale(0,0,0);
+ if(batch){
+  troops.forEach((u,i)=>u.root.children.forEach((part,j)=>batch.setColorAt(i*parts+j,part.material.color)));
+  batch.castShadow=batch.receiveShadow=true;batch.frustumCulled=false;scene.add(batch);
+ }
+ function render(){
+  if(!batch)return;
+  troops.forEach((u,i)=>{
+   if(u.root.visible)u.root.updateMatrixWorld(true);
+   u.root.children.forEach((p,j)=>batch.setMatrixAt(i*parts+j,u.root.visible?p.matrixWorld:hidden));
+  });
+  batch.instanceMatrix.needsUpdate=true;
+ }
+ render();
  const dir=new T.Vector3(),local=new T.Vector3();
  let kills=0;
  function down(u){if(!u.friendly)kills++;u.hp=0;u.fallen=0;u.root.rotation.z=1.45;u.root.position.y=ground(u.root.position.z,u.root.position.x)+.18}
@@ -26,10 +46,10 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route,front
    if(!u.hp){
     u.fallen+=dt;u.root.visible=u.fallen<2;
     if(u.fallen<6+(i%3))continue;
-    const pads=u.friendly?[[u.home,u.spawnZ],[-22,u.spawnZ],[22,u.spawnZ]]:rearPads;
+    const pads=u.friendly?(assault?friendlyPads:[[u.home,u.spawnZ],[-22,u.spawnZ],[22,u.spawnZ]]):hostilePads;
     let spawn=null;
     for(let k=0;k<pads.length;k++){
-     const [x,baseZ]=pads[(k+(u.friendly?0:i-6))%pads.length];
+     const [x,baseZ]=pads[(k+(u.friendly?(assault?i:0):i-friendlyPads.length))%pads.length];
      const z=baseZ+front();
      if(!walkable(x,z)||vehicles.some(m=>Math.hypot(m.root.position.x-x,m.root.position.z-z)<3))continue;
      if(!u.friendly&&players.some(m=>Math.hypot(m.root.position.x-x,m.root.position.z-z)<30))continue;
@@ -52,10 +72,14 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route,front
     const rivals=troops.filter(a=>a.hp&&a.friendly!==u.friendly);
     rivals.sort((a,b)=>a.root.position.distanceToSquared(p)-b.root.position.distanceToSquared(p));
     const rival=rivals[0]?.root.position;
-    u.path=rival?route(p,rival.x,rival.z):[];
-    if(!u.path.length){
-     const x=[-28,0,28][(i+u.leg++)%3],z=front()+(u.friendly?8:-20);
-     u.path=route(p,x,z);
+    if(assault&&rival&&rival.distanceToSquared(p)<26**2&&clear(p.clone().add(new T.Vector3(0,1.15,0)),rival.clone().add(new T.Vector3(0,1,0)))){
+     u.path=[];u.legs.forEach(leg=>leg.rotation.x=0);
+    }else{
+     u.path=rival?route(p,rival.x,rival.z):[];
+     if(!u.path.length){
+      const x=[-28,0,28][(i+u.leg++)%3],z=front()+(u.friendly?8:-20);
+      u.path=route(p,x,z);
+     }
     }
    }
    const node=u.path[0];
@@ -103,5 +127,5 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route,front
   const u=troops[i];u.hp=hp;u.root.visible=visible;u.root.rotation.set(0,yaw,hp?0:1.45);u.root.position.set(x,ground(z,x)+(hp?0:.18),z);
   u.legs.forEach((leg,k)=>leg.rotation.x=hp?Math.sin(t*8+i+k*Math.PI)*.35:0);
  })}
- return {takeKills(){const n=kills;kills=0;return n},damage(u){if(u.hp>0&&--u.hp===0)down(u)},update,rayHit,strike,blast,snapshot,receive,troops};
+ return {render,takeKills(){const n=kills;kills=0;return n},damage(u){if(u.hp>0&&--u.hp===0)down(u)},update,rayHit,strike,blast,snapshot,receive,troops};
 }

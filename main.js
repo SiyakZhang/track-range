@@ -97,13 +97,14 @@ function foundation(x,z,w,d){
 
 // The visual terrain is built by createTracks, using the same height profile.
 const terrainCollider=world.createCollider(R.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(indices)));
+let animateValley;
 if(defense){
  // Low perimeter barriers follow each flank instead of enclosing the valley in tall cliffs.
  for(const x of [-edge,edge])for(let z=bounds.north;z<bounds.south;z+=8){
   const y=ground(z+4,x);solid(x,y-.3,z+4,1,3.4,8,0x8d8271);
  }
  for(const z of [bounds.north,bounds.south])solid(0,.5,z,edge*2+1,2,1,0x8d8271);
- dressValley(scene,bounds,ground,solid);
+ animateValley=dressValley(scene,bounds,ground,solid,run);
 }else{
 for(const x of [-edge,edge])solid(x,5,(bounds.south+bounds.north)/2,1,20,bounds.south-bounds.north,0xa77866);
 for(const z of [bounds.north,bounds.south])solid(0,5,z,edge*2+1,18,1,0xb98c72);
@@ -149,6 +150,20 @@ for(const [x,z] of (defense?bricks:[[-6,-4],[0,-4],[6,-4]])){
  if(defense){
   const block=new T.Mesh(cube,brickMaterial);block.scale.set(w,h,d);block.position.y=h/2;block.castShadow=block.receiveShadow=true;group.add(block);
   for(const top of [0,h-.25])box(0,top+.125,0,w,.25,d,0x997359,group);
+  if(run&&z===dividerZ&&x%16===0){
+   // Concrete pilasters, sandbags and firing slits mark the breach line.
+   for(const side of [-1,1])box(side*3.45,h*.5,3.96,.65,h,.22,0x807b70,group);
+   box(0,h*.68,4.08,2.8,.58,.16,0x535653,group);
+   box(0,h*.68,4.18,1.9,.19,.06,0x303837,group);
+   for(let j=0;j<3;j++)box(-1.25+j*1.25,h+.16,.9,1.2,.34,.85,0x827b5d,group);
+  }
+  if(run&&z!==dividerZ&&(Math.abs(x*3+z)%5)<2){
+   // Reinforced brick remnants alternate with the unadorned breakable tiles.
+   const facade=box(0,h*.58,4.02,4.6,.85,.14,0x665e51,group);
+   box(0,-.03,.6,.78,.46,.4,0x353e3b,facade);
+   for(const dx of [-3.3,3.3])box(dx,h*.5,3.99,.48,h,.21,0x827869,group);
+   box(0,h-.12,0,8,.3,8,0x847762,group);
+  }
  }else for(let row=0;row<4;row++)for(let col=0;col<4;col++)box((col-1.5)*1.04+(row%2)*.18,row*.6+.3,0,1,.56,.85,[0x985642,0xb56c4e,0xa36049][(row+col)%3],group);
  group.position.set(x,bottom,z);
  const collider=world.createCollider(R.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,bottom+h/2,z));
@@ -199,7 +214,7 @@ function navigationGrid(){
  return makeNavigator([...obstacles,...barricades],bounds);
 }
 let navigate=defense?navigationGrid():null;
-const terrain=createTracks(scene,ground,bounds,defense);
+const terrain=createTracks(scene,ground,bounds,defense,!!run);
 const environment=new RoomEnvironment();
 const generator=new T.PMREMGenerator(renderer);
 scene.environment=generator.fromScene(environment,.05).texture;
@@ -280,7 +295,7 @@ const foot=defense?createInfantry(scene,box,ground,(a,b)=>{
  return range<48&&!world.castRay(new R.Ray(a,delta.normalize()),range,true);
 },(x,z)=>!obstacles.some(b=>Math.abs(b.x-x)<b.w/2+.35&&Math.abs(b.z-z)<b.d/2+.35)&&
  !walls.some(w=>w.alive&&Math.abs(w.group.position.x-x)<w.w/2+.35&&Math.abs(w.group.position.z-z)<w.d/2+.35),
- (a,b)=>{effects.smallArms(a,b);notifyFx('smallArms',a,b)},(p,x,z)=>navigate.route(p,x,z),()=>run?-108*sector:0):null;
+ (a,b)=>{effects.smallArms(a,b,true);notifyFx('smallArms',a,b)},(p,x,z)=>navigate.route(p,x,z),()=>run?-108*sector:0,!!run):null;
 let gunReady=0,burstLeft=3;
 function baseMachineGun(){
  if(!baseGun||t<gunReady||!baseHp||done)return;
@@ -786,20 +801,6 @@ function removeConcrete(cover){
   cover.alive=false;cover.parts.removeFromParent();world.removeCollider(cover.collider,true);
   const index=obstacles.indexOf(cover.obstacle);if(index>=0)obstacles.splice(index,1);
 }
-function showRotor(m,deployment){
- if(!m||(!m.rotor&&!deployment))return;
- if(!m.rotor){
-  const hub=new T.Group();m.turret.add(hub);hub.position.y=1.15;
-  box(0,-.24,0,.24,.56,.24,0x68625a,hub);
-  for(let n=0;n<4;n++){
-   const arm=new T.Group();hub.add(arm);arm.rotation.y=n*Math.PI/2+.35;
-   box(1.65,0,0,3.2,.055,.25,0x535e62,arm);
-   box(3.35,0,0,.24,.065,.26,0xffba45,arm);
-  }
-  m.rotor=hub;
- }
- m.rotor.visible=deployment>0;m.rotor.scale.set(Math.max(.01,deployment),1,Math.max(.01,deployment));
-}
 function runVehicle(i,m,input,yaw,dt){
  const d=drivers[i],giant=skill(i,'giant'),mini=skill(i,'mini');
  const cap=maxHp(i),old=m.capacity??7;
@@ -829,15 +830,14 @@ function runVehicle(i,m,input,yaw,dt){
   if(crushed.length||concrete.length){navigate=navigationGrid();for(const e of [...enemies,...allies])e.path=null}
  }
  m.pace=(1+.17*stack(i,'engine')+.38*mini)/(1+.20*giant);m.spring=stack(i,'spring');
- if(!d.flight&&!d.landing){showRotor(m,0);d.fuel=Math.min(1,d.fuel+dt*.047);return false}
+ if(!d.flight&&!d.landing){d.fuel=Math.min(1,d.fuel+dt*.047);return false}
  const level=skill(i,'rotor'),p=m.rigid.translation(),height=p.y-ground(p.z,p.x);
  if(d.flight){
   d.fuel=Math.max(0,d.fuel-dt/(16+4*level));
   if(!d.fuel){d.flight=0;d.landing=true}
  }
- if(d.landing&&height<1.1*scale){d.landing=false;showRotor(m,0);return false}
+ if(d.landing&&height<1.1*scale){d.landing=false;return false}
  const spin=d.landing?1:Math.min(1,(t-d.flight)/.65);
- showRotor(m,spin);
  m.turret.rotation.y+=dt*(30+3*level)*spin;m.gun.rotation.x=0;
  const climb=Number(input.includes('Space'))-Number(input.includes('ControlLeft')||input.includes('ControlRight'));
  d.alt=T.MathUtils.clamp(d.alt+dt*climb*14,2,30+level*8);
@@ -984,13 +984,13 @@ function broadcast(){
  events=[];
 }
 const guestRounds=[];
-function copyPose(m,data){
+function copyPose(m,data,airborne=false){
  if(!m)return;
  m.root.visible=!!data;if(!data)return;
  m.root.scale.setScalar(data[10]??1);m.root.scale.y=data[11]??m.root.scale.x;m.revealedUntil=data[9]??0;
  m.root.position.fromArray(data[0]);m.root.quaternion.fromArray(data[1]);m.turret.rotation.y=data[2];m.gun.rotation.x=data[3];
  data[6].forEach((y,i)=>m.wheels[i].position.y=y);
- animateTracks(m,...data[5],.05);terrain.print(m,m.rotor?.visible?[false,false]:[true,true]);
+ animateTracks(m,...data[5],.05);terrain.print(m,airborne?[false,false]:[true,true]);
  for(const part of m.gun.children)part.position.z=data[7]<.46?.20*Math.sin(Math.PI*data[7]/.46):0;
  if(data[4]===0&&!m.burned){m.burned=true;effects.wreck(m,()=>{})}
 }
@@ -1004,10 +1004,8 @@ function receiveState(s){
   previousYaw=yaw;previousPitch=pitch;
  }
  if(run&&s.runState){const r=s.runState;r.concrete?.forEach((alive,i)=>{if(!alive)removeConcrete(concreteCover[i])});sector=r.sector;sharedXp=r.sharedXp;quota=r.quota;issued=r.issued;engaged=r.engaged;drivers[0]=r.drivers[0];drivers[1]=r.drivers[1];peerHp=s.peerHp;drawChoice(1)}
- if(run)for(const [i,m] of [player,buddy].entries()){
-  const d=drivers[i];showRotor(m,d.landing?1:d.flight?T.MathUtils.clamp((s.arcade.t-d.flight)/.65,0,1):0);
- }
- copyPose(player,s.host);copyPose(buddy,s.peer);
+ copyPose(player,s.host,drivers[0].flight||drivers[0].landing);
+ copyPose(buddy,s.peer,drivers[1].flight||drivers[1].landing);
  if(mission&&s.operationState)mission.receive(s.operationState);
  if(baseGun&&s.gunPose){[gunMount.rotation.y,baseGun.rotation.x]=s.gunPose}
  if(foot&&s.infantry)foot.receive(s.infantry,s.arcade.t);
@@ -1027,7 +1025,7 @@ function receiveState(s){
  for(const [kind,p,d] of s.events){
   if(kind==='shot')effects.flash(v().fromArray(p),v().fromArray(d));
   if(kind==='parry')effects.parry(v().fromArray(p),v().fromArray(d));
-  if(kind==='smallArms'||kind==='baseBurst')effects[kind](v().fromArray(p),v().fromArray(d));
+  if(kind==='smallArms'||kind==='baseBurst')effects[kind](v().fromArray(p),v().fromArray(d),kind==='smallArms');
   if(kind==='rubble')effects.rubble(v().fromArray(p));
   if(kind==='mushroom'||kind==='lift')effects[kind](v().fromArray(p));
   if(kind==='parcel')effects.parcel(v().fromArray(p));
@@ -1105,12 +1103,16 @@ addEventListener('keydown',e=>{
  if(run&&!$('draft').hidden&&/^Digit[123]$/.test(e.code)){$('draft').querySelectorAll('button')[Number(e.code.at(-1))-1]?.click();return}
  if(run&&['KeyF','KeyG'].includes(e.code)){actionKey=e.code.at(-1);if(visiting)localAction++;else action(0,actionKey)}
  if(e.code==='KeyE'&&arcade&&!done){if(visiting)defensePress++;else if(hp>0)arcade.activate(0,t)}
- if(e.code==='KeyR')location.reload();
+ if(e.code==='KeyR')restartLevel();
  if(e.code==='KeyQ'&&(stage===2||defense||visiting)){locked=locked?null:enemies.filter(a=>spotted(visiting?buddy:player,a)).sort((a,b)=>a.model.root.position.distanceTo(camera.position)-b.model.root.position.distanceTo(camera.position))[0]}
 });
 addEventListener('keyup',e=>keys.delete(e.code));
 if(run){document.title='荒原远征';document.querySelector('aside h1').textContent='荒原远征'}
-document.querySelector('dialog button').onclick=()=>location.reload();
+function restartLevel(){
+ if(run&&!visiting)location.assign('/?level=assault');
+ else location.reload();
+}
+document.querySelector('dialog button').onclick=restartLevel;
 for(const input of document.querySelectorAll('input[type=range]'))input.oninput=()=>input.nextElementSibling.value=input.value;
 function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
 resize();addEventListener('resize',resize);
@@ -1151,4 +1153,4 @@ renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));l
   for(let i=0;i<pos.count;i++){const x=pos.getX(i);pos.setZ(i,x*.14*Math.sin(x*1.55-now*.005)+x*.06*Math.sin(x*2.7-now*.008))}
   pos.needsUpdate=true;
  }
- renderer.render(scene,camera)});
+ foot?.render();animateValley?.(now*.001);renderer.render(scene,camera)});

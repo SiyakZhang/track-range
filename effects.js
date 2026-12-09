@@ -188,7 +188,8 @@ export function createEffects(scene,ground,sound){
   const start=model.root.localToWorld(new T.Vector3(.55,.9,1.35));
   puff(start,new T.Vector3(.25,1.8,.12),.43+(1-fraction)*.34,1.45,fraction<.3?0x393939:0x686764);
  }
- function smallArms(start,end){
+ function smallArms(start,end,rifle=false){
+  if(rifle){sound.burst(start,'rifle');puff(start,new T.Vector3(0,.2,0),.36,.08,0xffd99a,true)}
   const delta=end.clone().sub(start);
   const tracer=new T.Mesh(streak,new T.MeshBasicMaterial({color:0xffce85}));
   tracer.position.copy(start).lerp(end,.5);tracer.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.clone().normalize());tracer.scale.y=delta.length();
