@@ -132,12 +132,18 @@ for(const [x,z] of (defense?bricks:[[-6,-4],[0,-4],[6,-4]])){
 }
 let wave=0,baseHp=6,nextWave=2;
 const base=defense?solid(0,1.8,baseZ,6,3.6,5,0x467987):null;
-let flag=null;
+let flag=null,baseGun=null,gunMount=null;
 if(base){
  box(0,8.4,baseZ,.16,9.6,.16,0xb9b4a0);
  const cloth=new T.PlaneGeometry(4.4,2.5,14,4);cloth.translate(2.2,-1.25,0);
  flag=new T.Mesh(cloth,new T.MeshStandardMaterial({color:0xc6272f,roughness:.94,side:T.DoubleSide}));
  flag.position.set(0,13,baseZ);scene.add(flag);
+ gunMount=new T.Group();gunMount.position.set(1.55,4.35,baseZ-1.7);scene.add(gunMount);
+ box(0,-.22,0,.75,.6,.75,0x394c4b,gunMount);
+ baseGun=new T.Group();gunMount.add(baseGun);
+ box(0,.08,-.1,.46,.42,.84,0x41494a,baseGun);
+ box(0,.12,-1.03,.15,.15,1.42,0x303b3c,baseGun);
+ box(-.36,.02,-.03,.32,.35,.48,0x877d59,baseGun);
  box(0,3.72,baseZ,6.4,.3,5.4,0xdbbc7e);
  box(0,4.4,baseZ,1.4,1.2,1.4,0x83d0c9);
  document.querySelector('h1').textContent='赤岩前哨';
@@ -244,6 +250,26 @@ const foot=defense?createInfantry(scene,box,ground,(a,b)=>{
 },(x,z)=>!obstacles.some(b=>Math.abs(b.x-x)<b.w/2+.35&&Math.abs(b.z-z)<b.d/2+.35)&&
  !walls.some(w=>w.alive&&Math.abs(w.group.position.x-x)<w.w/2+.35&&Math.abs(w.group.position.z-z)<w.d/2+.35),
  (a,b)=>{effects.smallArms(a,b);notifyFx('smallArms',a,b)},(p,x,z)=>navigate.route(p,x,z)):null;
+let gunReady=0,burstLeft=3;
+function baseMachineGun(){
+ if(t<gunReady||!baseHp||done)return;
+ gunReady=t+.20;
+ const pivot=gunMount.position;
+ const candidates=foot.troops.filter(u=>!u.friendly&&u.hp&&pivot.distanceToSquared(u.root.position)<31**2)
+  .sort((a,b)=>pivot.distanceToSquared(a.root.position)-pivot.distanceToSquared(b.root.position));
+ for(const u of candidates){
+  const target=u.root.position.clone().add(v(0,1,0)),delta=target.clone().sub(pivot);
+  if(world.castRay(new R.Ray(pivot,delta.clone().normalize()),delta.length(),true))continue;
+  gunMount.rotation.y=Math.atan2(-delta.x,-delta.z);
+  baseGun.rotation.x=Math.atan2(delta.y,Math.hypot(delta.x,delta.z));
+  const muzzle=baseGun.localToWorld(v(0,.12,-1.75)),line=target.clone().sub(muzzle);
+  if(world.castRay(new R.Ray(muzzle,line.clone().normalize()),line.length(),true))continue;
+  effects.baseBurst(muzzle,target);notifyFx('baseBurst',muzzle,target);
+  foot.damage(u);
+  if(--burstLeft===0){burstLeft=3;gunReady=t+1.4}
+  break;
+ }
+}
 let defensePress=0,peerPress=0;
 function setArcadeHud(label){
  const hud=$('arcadeHud');hud.textContent=label;
@@ -665,7 +691,9 @@ function tick(){
  if(!$( 'stab' ).checked)elevation=T.MathUtils.clamp(elevation+hullPitch-previousPitch,-.7,.48);
  previousPitch=hullPitch;previousYaw=yaw;if(hp>0)aim();if(joined&&peerHp>0)peerAim();if(stage===2||defense)ai();projectiles();if(done)return;
  if(defense){
-  foot.update(t,dt,[hp>0?player:null,joined&&peerHp>0?buddy:null,...allies.filter(a=>a.hp).map(a=>a.model),...enemies.filter(a=>a.hp).map(a=>a.model)].filter(Boolean));
+  const crew=[hp>0?player:null,joined&&peerHp>0?buddy:null].filter(Boolean);
+  foot.update(t,dt,[...crew,...allies.filter(a=>a.hp).map(a=>a.model),...enemies.filter(a=>a.hp).map(a=>a.model)],crew);
+  baseMachineGun();
   defenseMission();
  }
  else {
@@ -707,7 +735,7 @@ function pose(m,health){
  return [m.root.position.toArray(),m.root.quaternion.toArray(),m.turret.rotation.y,m.gun.rotation.x,health,m.belts,m.wheels.map(w=>w.position.y),m.kickTime,v().copy(m.rigid.linvel()).toArray(),m.revealedUntil??0];
 }
 function broadcast(){
- room.send({type:'state',infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
+ room.send({type:'state',gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
   host:pose(player,hp),peer:pose(buddy,peerHp),peerHp,peerCooldown,peerBlocked,peerMarker,peerImpact,notice:noticeUntil>t?hitNotice:'',
   friends:allies.map(e=>pose(e.model,e.hp)),targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
   rounds:shells.map(s=>[s.obj.position.toArray(),s.obj.quaternion.toArray(),!!s.drone]),events});
@@ -734,6 +762,7 @@ function receiveState(s){
   previousYaw=yaw;previousPitch=pitch;
  }
  copyPose(player,s.host);copyPose(buddy,s.peer);
+ if(baseGun&&s.gunPose){[gunMount.rotation.y,baseGun.rotation.x]=s.gunPose}
  if(foot&&s.infantry)foot.receive(s.infantry,s.arcade.t);
  if(arcade&&s.arcade){arcade.receive(s.arcade);setArcadeHud(s.arcadeHud)}
  s.friends.forEach((data,i)=>{if(!allies[i])spawnEnemy(0,24,i,true);allies[i].hp=data?.[4]??0;copyPose(allies[i].model,data)});
@@ -751,7 +780,7 @@ function receiveState(s){
  for(const [kind,p,d] of s.events){
   if(kind==='shot')effects.flash(v().fromArray(p),v().fromArray(d));
   if(kind==='parry')effects.parry(v().fromArray(p),v().fromArray(d));
-  if(kind==='smallArms')effects.smallArms(v().fromArray(p),v().fromArray(d));
+  if(kind==='smallArms'||kind==='baseBurst')effects[kind](v().fromArray(p),v().fromArray(d));
   if(kind==='rubble')effects.rubble(v().fromArray(p));
   if(kind==='impact')effects.impact(v().fromArray(p));
  }

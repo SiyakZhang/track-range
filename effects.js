@@ -185,5 +185,9 @@ export function createEffects(scene,ground,sound){
   tracer.position.copy(start).lerp(end,.5);tracer.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.clone().normalize());tracer.scale.y=delta.length();
   scene.add(tracer);traces.push({obj:tracer,age:0,duration:.065});
  }
- return {smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
+ function baseBurst(start,end){
+  smallArms(start,end);sound.burst(start,'baseGun');
+  puff(start,new T.Vector3(0,.2,0),.48,.09,0xffde9a,true);
+ }
+ return {baseBurst,smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
 }

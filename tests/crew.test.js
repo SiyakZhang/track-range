@@ -107,6 +107,21 @@ function fixture(){
    }
    return {splashKill,respawned,first,last};
   },
+  outpostDefense(){
+   world.step();
+   const enemies=foot.troops.filter(u=>!u.friendly),soldier=enemies[0],ally=foot.troops[0];
+   const nearestZ=Math.max(...enemies.map(u=>u.root.position.z));
+   soldier.root.position.set(12,0,26);t=1;baseMachineGun();const behindWall=soldier.hp;
+   soldier.root.position.set(0,0,24);ally.root.position.set(2,0,24);
+   for(let i=0;i<30;i++){t+=dt;baseMachineGun()}
+   const defeated=!soldier.hp;
+   // A player camping the original pad forces reinforcements into another lane.
+   for(const [i,e] of enemies.entries())if(i)e.root.position.z+=12;
+   const camper={root:new T.Group()};camper.root.position.set(soldier.home,0,soldier.spawnZ);
+   soldier.fallen=8;foot.update(t,dt,[],[camper]);
+   return {count:enemies.length,nearestZ,behindWall,defeated,friendlyHp:ally.hp,respawned:soldier.hp>0,
+    distance:camper.root.position.distanceTo(soldier.root.position),rear:soldier.root.position.z};
+  },
   callSupport(){nextSupport=t;defenseMission()},
   droneSortie(){
    body.setTranslation(v(8,1,16),true);spawnEnemy(-32,24,0);world.step();syncVehicle(player);
@@ -220,6 +235,11 @@ test('LAN crew and defense objectives',async t=>{
    const result=await h.evaluate(()=>window.probe.infantryBattle());
    assert.ok(result.splashKill&&result.respawned&&result.first>0&&result.last>0,JSON.stringify(result));
    await h.close();
+  });
+  await t.test('rear reinforcements avoid players and the outpost gun respects cover',async()=>{
+   const h=await open(origin+'?level=defense');const r=await h.evaluate(()=>window.probe.outpostDefense());
+   assert.ok(r.count===10&&r.nearestZ<=-70&&r.respawned&&r.distance>=30&&r.rear<=-70,JSON.stringify(r));
+   assert.ok(r.behindWall===2&&r.defeated&&r.friendlyHp===2,JSON.stringify(r));await h.close();
   });
   await t.test('mid-session join, second driver, shared waves and victory',async()=>{
    const h=await open(origin+'?level=defense');await step(h,150);
