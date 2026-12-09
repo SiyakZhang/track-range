@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
@@ -71,7 +71,7 @@ test('wreck lifecycle in a running WebGL game',async t=>{
    const page=await browser.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    try{
-    await page.goto(server.resolvedUrls.local[0]);await page.waitForFunction(()=>!!window.runWreckTest);
+    await page.goto(server.resolvedUrls.local[0]+'?level=trial');await page.waitForFunction(()=>!!window.runWreckTest);
     await page.evaluate(mode=>window.runWreckTest(mode),mode);
     if(mode==='defeat'){
      await page.locator('dialog button').click();

@@ -1,0 +1,37 @@
+// Positions are in game-map coordinates. The three approaches cross at the depot.
+export const field={half:56,north:-132,south:52};
+export const blocks=[
+ [-37,-96,10,7],[-19,-86,7,10],[15,-94,12,6],[36,-82,7,14],
+ [-40,-56,8,12],[-19,-47,9,5],[3,-60,7,8],[24,-55,10,6],
+ [-31,-22,10,6],[-11,-25,7,5],[12,-16,7,8],[39,-25,8,11],
+ [-38,12,8,7],[-12,10,6,5],[26,12,9,6]
+];
+export const bricks=[[-26,-79],[-21,-79],[6,-77],[11,-77],[32,-66],[-33,-40],[-28,-40],[1,-32],[6,-32],[24,-28],[-20,-7],[-15,-7],[4,4],[9,4],[31,-3]];
+export const approaches=[
+ [[-38,-78],[-31,-60],[-41,-35],[-24,-12],[-18,8],[-9,20]],
+ [[-4,-88],[8,-68],[-5,-46],[5,-29],[-6,-12],[1,12]],
+ [[36,-90],[27,-71],[39,-49],[29,-29],[40,-9],[20,12]]
+];
+// Four-way navigation around expanded static colliders leaves room for the tracks.
+export function makeNavigator(obstacles){
+ const cell=4;
+ const blocked=(x,z)=>Math.abs(x)>52||z< -128||z>48||obstacles.some(b=>Math.abs(x-b.x)<b.w/2+2&&Math.abs(z-b.z)<b.d/2+2);
+ const nodes=[];
+ for(let z=-128;z<=48;z+=cell)for(let x=-52;x<=52;x+=cell)if(!blocked(x,z))nodes.push({x,z,edges:[]});
+ const index=new Map(nodes.map(n=>[n.x+','+n.z,n]));
+ for(const n of nodes)for(const [dx,dz] of [[4,0],[-4,0],[0,4],[0,-4],[4,4],[-4,4],[4,-4],[-4,-4]]){
+  const other=index.get((n.x+dx)+','+(n.z+dz));
+  if(other&&!blocked(n.x+dx/2,n.z+dz/2)&&(!dx||!dz||(index.has((n.x+dx)+','+n.z)&&index.has(n.x+','+(n.z+dz)))))n.edges.push(other);
+ }
+ function nearest(x,z){let best,dist=Infinity;for(const n of nodes){const d=(x-n.x)**2+(z-n.z)**2;if(d<dist){dist=d;best=n}}return best}
+ function route(p,x,z){
+  const start=nearest(p.x,p.z),end=nearest(x,z),queue=[start],parents=new Map([[start,null]]);
+  for(let i=0;i<queue.length;i++){const n=queue[i];if(n===end)break;
+   for(const edge of n.edges)if(!parents.has(edge)){parents.set(edge,n);queue.push(edge)}
+  }
+  const result=[];if(!parents.has(end))return result;
+  for(let n=end;n&&n!==start;n=parents.get(n))result.push(n);
+  return result.reverse();
+ }
+ return {route,nearest};
+}

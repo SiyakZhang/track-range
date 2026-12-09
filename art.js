@@ -1,6 +1,7 @@
 import * as T from 'three';
 
 const schemes={
+ olive:['#697c53','#c2d9a4','#384936'],
  blue:['#407c92','#e0d6ad','#264457'],
  rust:['#af4734','#edd08e','#553643'],
  plum:['#8a4667','#e9ab61','#3d364f']

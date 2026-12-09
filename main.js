@@ -1,3 +1,5 @@
+import {makeRadar} from './radar.js';
+import {field,blocks,bricks,approaches,makeNavigator} from './battlefield.js';
 import {roomLink,visiting,defense} from './room.js';
 import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
@@ -34,7 +36,9 @@ function mesh(geometry,color,x,y,z,parent=scene){
 function box(x,y,z,w,h,d,color,parent){
  const o=mesh(cube,color,x,y,z,parent);o.scale.set(w,h,d);return o;
 }
+const obstacles=[];
 function solid(x,y,z,w,h,d,color){
+ if(y-h/2<ground(z)+1.6)obstacles.push({x,z,w,d});
  const o=box(x,y,z,w,h,d,color);
  o.userData.collider=world.createCollider(R.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,y,z));
  return o;
@@ -44,17 +48,19 @@ const sun=new T.DirectionalLight(0xffe6b8,2.5);
 sun.position.set(-28,55,18);sun.castShadow=true;scene.add(sun,sun.target);
 Object.assign(sun.shadow.camera,{left:-45,right:45,top:45,bottom:-45,far:150});sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.035;
 const ground=(z)=>Math.min(7,Math.max(0,(-z-12)*.28));
+const bounds=defense?field:{half:32,north:-108,south:40};
+const edge=bounds.half-1;
 const verts=[],indices=[];
-for(const z of [40,-12,-37,-105])verts.push(-31,ground(z),z,31,ground(z),z);
+for(const z of [bounds.south,-12,-37,bounds.north])verts.push(-edge,ground(z),z,edge,ground(z),z);
 for(let i=0;i<6;i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
 
 // The visual terrain is built by createTracks, using the same height profile.
 const terrainCollider=world.createCollider(R.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(indices)));
-for(const x of [-31,31])solid(x,5,-32,1,20,146,0xa77866);
-for(const z of [-105,40])solid(0,5,z,63,18,1,0xb98c72);
+for(const x of [-edge,edge])solid(x,5,(bounds.south+bounds.north)/2,1,20,bounds.south-bounds.north,0xa77866);
+for(const z of [bounds.north,bounds.south])solid(0,5,z,edge*2+1,18,1,0xb98c72);
 let seed=122;function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
 for(let i=0;i<95;i++){
- const x=(34+random()*55)*(i%2?1:-1), z=35-random()*180;
+ const x=(bounds.half+4+random()*55)*(i%2?1:-1), z=35-random()*180;
  const rock=mesh(new T.DodecahedronGeometry(1),i%3?0xba816d:0x947079,x,1+ground(z),z);
  rock.scale.set(3+random()*10,4+random()*19,4+random()*9);rock.rotation.y=random()*6;
 }
@@ -62,12 +68,25 @@ for(let z=30;z>-98;z-=5)for(const x of [-9,9]){
  const tile=box(x,ground(z)+.04,z,.22,.06,2,0xf5cd81);if(z< -12&&z> -37)tile.rotation.x=Math.atan(.28);
 }
 decorateRange({box,solid,ground});
+if(defense)for(const [x,z,w,d] of blocks){
+ const y=ground(z);
+ const depot=w>d;
+ solid(x,y+1.7,z,w,3.4,d,depot?0x676f68:0x626e78);
+ box(x,y+3.51,z,w+.3,.22,d+.3,0xbba98b);
+ if(depot){
+  box(x,y+2.5,z+d/2+.04,w*.57,.36,.09,0x374c50);
+  for(const end of [-1,1])box(x+end*w*.41,y+1.67,z+d/2+.08,.28,3.2,.18,0x9a937c);
+ }else{
+  for(let j=1;j<6;j++)box(x-w/2-.04,y+1.6,z-d/2+j*d/6,.12,2.9,.12,0x43565e);
+  box(x,y+3.79,z-d*.23,w*.48,.46,d*.27,0x49565a);
+ }
+}
 const walls=[];
-for(const x of [-6,0,6]){
+for(const [x,z] of (defense?bricks:[[-6,-4],[0,-4],[6,-4]])){
  const group=new T.Group();scene.add(group);
  for(let row=0;row<4;row++)for(let col=0;col<4;col++)box((col-1.5)*1.04+(row%2)*.18,row*.6+.3,0,1,.56,.85,[0x985642,0xb56c4e,0xa36049][(row+col)%3],group);
- group.position.set(x,0,-4);
- const collider=world.createCollider(R.ColliderDesc.cuboid(2.2,1.2,.44).setTranslation(x,1.2,-4));
+ group.position.set(x,ground(z),z);
+ const collider=world.createCollider(R.ColliderDesc.cuboid(2.2,1.2,.44).setTranslation(x,ground(z)+1.2,z));
  walls.push({group,collider,alive:true});
 }
 let wave=0,baseHp=6,nextWave=2;
@@ -77,7 +96,8 @@ if(base){
  box(0,4.4,29,1.4,1.2,1.4,0x83d0c9);
  document.querySelector('h1').textContent='赤岩前哨';
 }
-const terrain=createTracks(scene,ground);
+const navigate=defense?makeNavigator([...obstacles,...bricks.map(([x,z])=>({x,z,w:4.4,d:.88}))]):null;
+const terrain=createTracks(scene,ground,bounds);
 const environment=new RoomEnvironment();
 const generator=new T.PMREMGenerator(renderer);
 scene.environment=generator.fromScene(environment,.05).texture;
@@ -100,7 +120,8 @@ function chassis(model,x,y,z){
  model.root.position.set(x,y,z);
  return rigid;
 }
-const body=chassis(player,0,1.2,20);
+const spawnZ=defense?14:20;
+const body=chassis(player,0,1.2,spawnZ);
 // A zero-density barrel transfers contact forces to the chassis when driving.
 const barrelLength=2.72;
 const barrelCollider=world.createCollider(R.ColliderDesc.cuboid(.105,.105,barrelLength/2).setDensity(0).setFriction(.12),body);
@@ -112,15 +133,17 @@ function syncBarrelCollider(model=player,collider=barrelCollider){
  collider.setRotationWrtParent(rotation);
 }
 syncBarrelCollider();
-const enemies=[];
-function spawnEnemy(x,z,i){
- const model=tank(i?0x795368:0x924f43,i%2?'plum':'rust');
+const enemies=[],allies=[];
+function spawnEnemy(x,z,i,ally=false){
+ if(defense){const spawn=navigate.nearest(x,z);x=spawn.x;z=spawn.z}
+ const model=tank(ally?0x657a4a:i?0x795368:0x924f43,ally?'olive':i%2?'plum':'rust');
  model.root.position.set(x,ground(z)+.83,z);
- model.root.rotation.y=defense?Math.PI:-Math.PI/2;
+ model.root.rotation.y=ally?0:defense?Math.PI:-Math.PI/2;
  const rigid=chassis(model,x,ground(z)+.86,z);
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.15,.42,1.38).setTranslation(0,.69,-.05).setDensity(0),rigid);
- enemies.push({model,collider,x,z,hp:2,cooldown:4+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
+ (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===1?2:wave===2?1:0,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
 }
+if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true)}
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
 const playerMaxHp=8;
 const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=playerMaxHp,cooldown=0,t=0,locked=null,done=false,fire=false;
@@ -193,6 +216,9 @@ function projectiles(){
    if(wall){wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true)}
    const enemy=enemies.find(e=>e.model.rigid && e.model.rigid.handle===owner);
    let destroyed=false;
+   const ally=allies.find(a=>a.model.rigid?.handle===owner&&owner!==undefined);
+   if(!s.friendly&&ally?.hp>0){ally.hp=0;destroyed=true;destroyVehicle(ally.model);hitNotice='友军被击毁';noticeUntil=t+1.8}
+
    if(s.friendly&&enemy?.hp===0){hitNotice='命中残骸';noticeUntil=t+1.8}
    if(s.friendly&&enemy?.hp>0){
     const result=armorHit(enemy.model,hit.normal,s.velocity);
@@ -273,7 +299,7 @@ function drive(){
   const k=peerHp&&joined&&t-lastInput<.6?peerInput.keys:[];
   applyDrive(buddy,+k.includes('KeyW')-k.includes('KeyS'),+k.includes('KeyD')-k.includes('KeyA'),!k.length||k.includes('Space'));
  }
- for(const e of enemies){
+ for(const e of [...enemies,...allies]){
   if(!e.model.rigid)continue;
   if(e.hp>0&&(defense||stage===2))thinkEnemy(e);
   applyDrive(e.model,e.hp?e.gas:0,e.hp?e.turn:0,!e.hp||e.brake);
@@ -281,7 +307,7 @@ function drive(){
  world.step();
  if(player.rigid)syncVehicle(player);
  if(buddy?.rigid)syncVehicle(buddy);
- for(const e of enemies){
+ for(const e of [...enemies,...allies]){
   if(!e.model.rigid)continue;
   syncVehicle(e.model);e.dx=e.model.rigid.linvel().x;
  }
@@ -289,7 +315,7 @@ function drive(){
 }
 function approach(a,b,step){return a+T.MathUtils.clamp(Math.atan2(Math.sin(b-a),Math.cos(b-a)),-step,step)}
 let leadPoint=null;
-const cameraAnchor=v(0,1.2,20);
+const cameraAnchor=v(0,1.2,spawnZ);
 const barrelProbe=new R.Ball(.12),identity=new T.Quaternion();
 const deck=new T.Box3(v(-1.4,-.35,-1.8),v(1.4,.53,2.1));
 function clearance(model=player){
@@ -358,26 +384,49 @@ function thinkEnemy(e){
  e.think=.18;
  const m=e.model,p=m.root.position,eye=m.gun.getWorldPosition(v());
  const targets=[];
- if(hp>0)targets.push(player);
- if(joined&&peerHp>0&&buddy?.rigid)targets.push(buddy);
+ if(e.ally)targets.push(...enemies.filter(u=>u.hp>0).map(u=>u.model));
+ else{
+  if(hp>0)targets.push(player);
+  if(joined&&peerHp>0&&buddy?.rigid)targets.push(buddy);
+  targets.push(...allies.filter(u=>u.hp>0).map(u=>u.model));
+ }
  targets.sort((a,b)=>p.distanceToSquared(a.root.position)-p.distanceToSquared(b.root.position));
  e.target=null;
  for(const target of targets){
   const delta=target.root.position.clone().sub(eye),range=delta.length();
-  if(range>43)continue;
+  if(range>(e.ally?35:46))continue;
   const hit=world.castRay(new R.Ray(eye,delta.normalize()),range+2,true,undefined,undefined,undefined,m.rigid);
   if(hit?.collider.parent()?.handle===target.rigid.handle){e.target=target;break}
  }
- if(defense&&!e.target&&p.distanceTo(base.position)<30){
+ if(defense&&!e.ally&&!e.target&&p.distanceTo(base.position)<30){
   const toBase=base.position.clone().sub(eye);
   const obstruction=world.castRay(new R.Ray(eye,toBase.clone().normalize()),toBase.length()+2,true,undefined,undefined,undefined,m.rigid);
   if(obstruction?.collider.handle===base.userData.collider.handle)e.target=base;
   else e.target=walls.find(w=>w.alive&&w.collider.handle===obstruction?.collider.handle)??null;
  }
- if(e.target){e.brake=true;e.turn=e.gas=0;return}
+ const changingPosition=defense&&e.target&&e.cooldown>2&&e.cooldown<5&&e.target!==base;
+ if(e.target&&!changingPosition){e.brake=true;e.turn=e.gas=0;return}
  if(p.x>e.x+5)e.patrolSign=-1;
  if(p.x<e.x-5)e.patrolSign=1;
- const waypoint=defense?v(p.z<4?e.x:0,p.y,29):v(e.x+6*e.patrolSign,p.y,e.z);
+ let waypoint=v(e.x+6*e.patrolSign,p.y,e.z);
+ if(defense){
+  const stops=e.ally?(e.x<0?[[-14,-9],[-23,-16],[-12,-5]]:[[24,-6],[19,-17],[17,-6]]):approaches[e.lane];
+  const goal=stops[e.leg]??[e.lane===0?-5:e.lane===2?5:0,20];
+  if(t<e.pauseUntil){e.brake=true;e.gas=e.turn=0;return}
+  if(!e.path){
+   e.path=navigate.route(p,...goal);e.cursor=0;e.lastMove=t;e.progress.copy(p);
+  }
+  while(e.cursor<e.path.length&&Math.hypot(e.path[e.cursor].x-p.x,e.path[e.cursor].z-p.z)<2.5)e.cursor++;
+  if(e.cursor>=e.path.length){
+   if(e.ally)e.leg=(e.leg+1)%stops.length;else e.leg=Math.min(stops.length,e.leg+1);
+   e.pauseUntil=t+(e.ally?2.5:1.1+e.lane*.42);e.path=null;e.brake=true;e.gas=e.turn=0;return;
+  }
+  const node=e.path[e.cursor];waypoint.set(node.x,p.y,node.z);
+  if(p.distanceTo(e.progress)>1){e.lastMove=t;e.progress.copy(p)}
+  if(t-e.lastMove>4){
+   e.path=null;e.lastMove=t;e.gas=-.65;e.turn=e.lane===0?1:-1;e.brake=false;e.think=.85;return;
+  }
+ }
  const forward=v(0,0,-1).applyQuaternion(m.root.quaternion);
  const desired=waypoint.sub(p);
  const angle=Math.atan2(desired.x*-forward.z+desired.z*forward.x,desired.x*forward.x+desired.z*forward.z);
@@ -389,7 +438,7 @@ function thinkEnemy(e){
  if(wall){e.target=wall;e.brake=true;e.gas=e.turn=0}
 }
 function ai(){
- for(const [i,e] of enemies.entries()){
+ for(const [i,e] of [...enemies,...allies].entries()){
   if(!e.hp)continue;
   e.cooldown-=dt;const target=e.target;
   if(!target||target.alive===false||target.rigid===null)continue;
@@ -403,7 +452,7 @@ function ai(){
   const hit=world.castRay(new R.Ray(origin,bore),range+3,true,undefined,undefined,undefined,m.rigid);
   const clear=target.rigid?hit?.collider.parent()?.handle===target.rigid.handle:hit?.collider.handle===(target.collider??base?.userData.collider)?.handle;
   if(e.cooldown<=0&&clear&&bore.dot(dir)>.998){
-   shot(m.gun.localToWorld(v(0,0,-barrelLength)),bore,false,m);e.cooldown=6.8+i%3;
+   shot(m.gun.localToWorld(v(0,0,-barrelLength)),bore,e.ally,m);e.cooldown=e.ally?7.8:5.5+i%3;
   }
  }
 }
@@ -412,9 +461,9 @@ function defenseMission(){
  if(wave===3){finish(true);return}
  if((nextWave-=dt)>0)return;
  wave++;nextWave=4;
- const lanes=wave===1?[0]:wave===2?[-13,13]:[-13,0,13];
+ const lanes=wave===1?[-32,6]:wave===2?[-34,31,13]:[-32,0,31,-18];
  if(joined)lanes.push(wave%2?7:-7);
- lanes.forEach((x,i)=>spawnEnemy(x,-47-i*5,enemies.length));
+ lanes.forEach((x,i)=>spawnEnemy(x,(wave===1?-52:wave===2?-72:-102)-i*4,enemies.length));
 }
 const tasks=['击碎前方三面砖墙','沿坡道穿过第一道门架','击破两辆巡逻守卫','穿过尽头的撤离门'];
 let previousYaw=0,previousPitch=0;
@@ -441,7 +490,7 @@ function tick(){
  }
  if(p.y< -5&&hp>0){hp=0;destroyVehicle(player);if(!joined||peerHp<=0)finish(false)}
  if(buddy?.rigid&&peerHp>0&&buddy.root.position.y< -5){peerHp=0;destroyVehicle(buddy);if(hp===0)finish(false)}
- $('mission').textContent=defense?'守卫前哨 · 第 '+wave+'/3 波 · 基地 '+baseHp+'/6 · 敌车 '+enemies.filter(e=>e.hp>0).length:(stage+1)+' / 4　'+tasks[stage];
+ $('mission').textContent=defense?(wave?'守卫前哨 · 第 '+wave+'/3 波':'友军就位 · 首波将至')+' · 基地 '+baseHp+'/6 · 敌车 '+enemies.filter(e=>e.hp>0).length+' · 友军 '+allies.filter(e=>e.hp>0).length:(stage+1)+' / 4　'+tasks[stage];
  $('status').textContent='装甲　'+hp+' / '+playerMaxHp+'　｜　'+(cooldown>0?'装填 '+cooldown.toFixed(1)+' s':'就绪')+(blocked?'　炮管受阻':'')+(noticeUntil>t?'　'+hitNotice:'');
  $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　炮管 '+(player.gun.rotation.x/rad).toFixed(1)+'°　｜　'+(defense?'守卫前哨':stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
  sun.position.set(p.x-28,p.y+55,p.z+18);sun.target.position.copy(p);
@@ -471,7 +520,7 @@ function pose(m,health){
 function broadcast(){
  room.send({type:'state',stage,wave,baseHp,outcome,mission:$('mission').textContent,
   host:pose(player,hp),peer:pose(buddy,peerHp),peerHp,peerCooldown,peerBlocked,peerMarker,peerImpact,notice:noticeUntil>t?hitNotice:'',
-  targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
+  friends:allies.map(e=>pose(e.model,e.hp)),targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
   rounds:shells.map(s=>[s.obj.position.toArray(),s.obj.quaternion.toArray()]),events});
  events=[];
 }
@@ -495,6 +544,7 @@ function receiveState(s){
   previousYaw=yaw;previousPitch=pitch;
  }
  copyPose(player,s.host);copyPose(buddy,s.peer);
+ s.friends.forEach((data,i)=>{allies[i].hp=data?.[4]??0;copyPose(allies[i].model,data)});
  s.targets.forEach((data,i)=>{
   if(!enemies[i])spawnEnemy(0,-65,i);
   enemies[i].hp=data?.[4]??0;enemies[i].motion=v().fromArray(data?.[8]??[0,0,0]);copyPose(enemies[i].model,data);
@@ -539,12 +589,19 @@ function networkTick(){
  if(visiting)room.send({type:'input',keys:[...keys],heading,elevation,fire,yaw:+$('yaw').value,pitch:+$('pitch').value});
  else broadcast();
 }
+const drawRadar=makeRadar($('radar'),bounds,obstacles);
+let precise=false;
 const canvas=renderer.domElement;
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('mousedown',e=>{if(e.button===2&&document.pointerLockElement===canvas)precise=true});
+addEventListener('mouseup',e=>{if(e.button===2)precise=false});
+document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==canvas)precise=false});
+
 canvas.addEventListener('mousedown',e=>{if(done||e.button!==0)return;if(document.pointerLockElement!==canvas){canvas.requestPointerLock()?.catch(()=>{});return}fire=true});
 addEventListener('mouseup',()=>fire=false);
 document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==canvas){fire=false;keys.clear()}});
 addEventListener('blur',()=>{keys.clear();fire=false});
-addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){heading-=e.movementX*.0024;elevation=T.MathUtils.clamp(elevation-e.movementY*.002,-.7,.48)}});
+addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){const sensitivity=precise ? .42 : 1;heading-=e.movementX*.0024*sensitivity;elevation=T.MathUtils.clamp(elevation-e.movementY*.002*sensitivity,-.7,.48)}});
 addEventListener('keydown',e=>{
  if(e.target instanceof HTMLInputElement)return;
  if(e.code==='Space')e.preventDefault();keys.add(e.code);
@@ -558,4 +615,13 @@ for(const input of document.querySelectorAll('input[type=range]'))input.oninput=
 function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
 resize();addEventListener('resize',resize);
 let last=performance.now(),acc=0;
-renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){networkTick();acc-=dt}renderer.render(scene,camera)});
+renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){networkTick();acc-=dt}const fov=precise?32:59;
+ if(Math.abs(camera.fov-fov)>.02){camera.fov+=(fov-camera.fov)*.23;camera.updateProjectionMatrix()}
+ const local=visiting?buddy:player;
+ drawRadar({walls,base,local,friends:[...allies.filter(a=>a.hp>0).map(a=>a.model),visiting?player:buddy],
+  foes:enemies.filter(e=>e.hp>0&&local&&e.model.root.position.distanceTo(local.root.position)<62).map(e=>e.model)});
+ $('status').style.setProperty('--armor',((visiting?lastState?.peerHp??8:hp)/8*100)+'%');
+ const loading=visiting?lastState?.peerCooldown??0:cooldown;
+ $('bore').style.borderColor=loading>0?'#ffc777':'#e1ffe4';
+ $('status').style.setProperty('--loaded',((1-loading/reloadSeconds)*100)+'%');
+ renderer.render(scene,camera)});

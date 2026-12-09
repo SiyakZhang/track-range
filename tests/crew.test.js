@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
@@ -7,14 +7,16 @@ import {chromium} from 'playwright-core';
 // of how the browser throttles background WebGL tabs in CI.
 function fixture(){
  renderer.setAnimationLoop(null);
+ let supportShots=0;const fireShell=shot;
+ shot=(...args)=>{if(allies.some(a=>a.model===args[3]))supportShots++;return fireShell(...args)};
  window.probe={
   step(n){for(let i=0;i<n;i++)networkTick()},
-  state(){return {joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
-   warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),snapshot:lastState}},
+  state(){return {supportShots,joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
+   warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),units:enemies.map(e=>[e.hp,e.model.root.position.toArray(),e.leg,e.target===base,e.target===player,e.gas,e.turn]),friendHp:allies.map(a=>a.hp),snapshot:lastState}},
   cleanWave(){
    for(const e of enemies.filter(e=>e.hp>0)){
     const p=e.model.root.position.clone(),dir=v(1,0,0).applyQuaternion(e.model.root.quaternion);
-    shot(p.clone().addScaledVector(dir,5),dir.negate(),true,null);
+    shot(p.clone().addScaledVector(dir,2.1),dir.negate(),true,null);
     for(let n=0;n<4;n++)projectiles();
    }
   },
@@ -27,7 +29,7 @@ function fixture(){
   },
   exitGate(){buddy.rigid.setTranslation(v(0,8,-90),true)},
   guestFire(on){fire=on;elevation=-.12},
-  park(){body.setTranslation(v(-26,ground(-85)+1,-85),true);body.setLinvel(v(),true)}
+  park(){body.setTranslation(v(-50,ground(42)+1,42),true);body.setLinvel(v(),true)}
  };
 }
 test('LAN crew and defense objectives',async t=>{
@@ -43,6 +45,15 @@ test('LAN crew and defense objectives',async t=>{
    await p.goto(url);await p.waitForFunction(()=>window.probe);return p;
   }
   const step=(p,n)=>p.evaluate(n=>window.probe.step(n),n);
+  await t.test('level selection waits for deployment',async()=>{
+   const p=await browser.newPage();await p.goto(origin);
+   assert.equal(await p.locator('#lobby').isVisible(),true);
+   assert.equal(await p.evaluate(()=>typeof window.probe),'undefined');
+   await p.locator('#deploy').click();
+   await p.waitForFunction(()=>!!window.probe);
+   assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,2);
+   await p.close();
+  });
   await t.test('mid-session join, second driver, shared waves and victory',async()=>{
    const h=await open(origin+'?level=defense');await step(h,150);
    await h.locator('#hostRoom').click();await h.waitForFunction(()=>document.querySelector('#invite').value);
@@ -57,7 +68,7 @@ test('LAN crew and defense objectives',async t=>{
    await g.waitForFunction(z=>window.probe.state().peerZ<z,start);
    await g.keyboard.up('w');await g.evaluate(()=>window.probe.guestFire(false));await step(g,3);
    for(let w=1;w<=3;w++){
-    assert.equal(await h.evaluate(()=>window.probe.state().wave),w);
+    const progress=await h.evaluate(()=>window.probe.state());assert.equal(progress.wave,w);
     await h.evaluate(()=>window.probe.cleanWave());await step(h,250);
    }
    await g.waitForFunction(()=>window.probe.state().outcome===true);
@@ -65,7 +76,7 @@ test('LAN crew and defense objectives',async t=>{
    await g.close();await h.close();
   });
   await t.test('either crew member can cross both gates; full room rejects a third client',async()=>{
-   const h=await open(origin);await h.locator('#hostRoom').click();
+   const h=await open(origin+'?level=trial');await h.locator('#hostRoom').click();
    await h.waitForFunction(()=>document.querySelector('#invite').value);
    const invite=new URL(await h.locator('#invite').inputValue());invite.host=new URL(origin).host;
    const g=await open(invite.href);await h.waitForFunction(()=>window.probe.state().joined);
@@ -80,13 +91,12 @@ test('LAN crew and defense objectives',async t=>{
   });
   await t.test('unopposed AI advances and can destroy base in solo play',async()=>{
    const h=await open(origin+'?level=defense');await h.evaluate(()=>window.probe.park());
-   for(let i=0;i<12;i++){
+   for(let i=0;i<32;i++){
     await step(h,600);if(await h.evaluate(()=>window.probe.state().done))break;
    }
    const state=await h.evaluate(()=>window.probe.state());
-   assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
+   assert.ok(state.supportShots>0);assert.deepEqual(state.friendHp,[0,0]);assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
   });
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();await server.close()}
 });
-

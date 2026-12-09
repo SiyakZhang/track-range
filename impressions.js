@@ -3,7 +3,7 @@ import * as T from 'three';
 
 // Tiles remain two triangles until a track touches them. Each edited tile keeps
 // a shared world-space sampling grid so impressions also meet across its edges.
-export function createTracks(scene,height){
+export function createTracks(scene,height,bounds={half:32,north:-108,south:40}){
  const tileSize=4, cells=40, step=tileSize/cells;
  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.97});
  const base=new T.Color(0xbf9264);
@@ -23,7 +23,7 @@ export function createTracks(scene,height){
  // Boundaries of the slope are also tile boundaries, except the crest at -37.
  const patches=[];
  let vertexOffset=0;
- for(let x=-32;x<32;x+=4)for(let z=-108;z<40;z+=4){
+ for(let x=-bounds.half;x<bounds.half;x+=4)for(let z=bounds.north;z<bounds.south;z+=4){
   const patch=geometry(x,z,z===-40?4:1);
   tiles.set(key(x,z),{offset:vertexOffset,count:patch.attributes.position.count,mesh:null});
   vertexOffset+=patch.attributes.position.count;patches.push(patch);
