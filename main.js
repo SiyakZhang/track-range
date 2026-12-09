@@ -1,7 +1,8 @@
+import {createInfantry} from './infantry.js';
 import {buildGrass,makeBrickMaterial,createArcade} from './arcade.js';
 import {battlefieldAudio} from './audio.js';
 import {makeRadar} from './radar.js';
-import {field,blocks,bricks,dividerZ,grassTiles,tileSize,inGrass,approaches,makeNavigator} from './battlefield.js';
+import {field,blocks,bricks,baseZ,dividerZ,grassTiles,tileSize,inGrass,approaches,makeNavigator} from './battlefield.js';
 import {roomLink,visiting,defense} from './room.js';
 import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
@@ -104,10 +105,15 @@ for(const [x,z] of (defense?bricks:[[-6,-4],[0,-4],[6,-4]])){
  walls.push({group,collider,w,d,alive:true});
 }
 let wave=0,baseHp=6,nextWave=2;
-const base=defense?solid(0,1.8,29,6,3.6,5,0x467987):null;
+const base=defense?solid(0,1.8,baseZ,6,3.6,5,0x467987):null;
+let flag=null;
 if(base){
- box(0,3.72,29,6.4,.3,5.4,0xdbbc7e);
- box(0,4.4,29,1.4,1.2,1.4,0x83d0c9);
+ box(0,8.4,baseZ,.16,9.6,.16,0xb9b4a0);
+ const cloth=new T.PlaneGeometry(4.4,2.5,14,4);cloth.translate(2.2,-1.25,0);
+ flag=new T.Mesh(cloth,new T.MeshStandardMaterial({color:0xc6272f,roughness:.94,side:T.DoubleSide}));
+ flag.position.set(0,13,baseZ);scene.add(flag);
+ box(0,3.72,baseZ,6.4,.3,5.4,0xdbbc7e);
+ box(0,4.4,baseZ,1.4,1.2,1.4,0x83d0c9);
  document.querySelector('h1').textContent='赤岩前哨';
 }
 const dividerWalls=walls.filter(w=>defense&&w.group.position.z===dividerZ);
@@ -178,7 +184,7 @@ function spawnEnemy(x,z,i,ally=false){
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.15,.42,1.38).setTranslation(0,.69,-.05).setDensity(0),rigid);
  (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
 }
-if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true)}
+if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true);spawnEnemy(-22,22,2,true)}
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
 const playerMaxHp=7;
 const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=playerMaxHp,cooldown=0,t=0,locked=null,done=false,fire=false;
@@ -194,13 +200,23 @@ let buddy=null,peerHp=playerMaxHp,peerCooldown=0,peerBlocked=false,joined=false;
 let peerInput={keys:[],heading:0,elevation:-.21,fire:false,yaw:28,pitch:13},lastInput=0;
 const peerAnchor=v(5,1,20);
 let outcome=null,lastState=null,events=[],netClock=0,peerMarker=null,peerImpact=null;
-const arcade=defense?createArcade({scene,ground,box,launch:(origin,enemy,owner)=>{
+const arcade=defense?createArcade({scene,ground,box,canSee:(origin,e,owner)=>{
+ const delta=e.model.root.position.clone().sub(origin),range=delta.length();
+ const hit=world.castRay(new R.Ray(origin,delta.normalize()),range+1,true,undefined,undefined,undefined,owner.rigid);
+ return hit?.collider.parent()?.handle===e.model.rigid?.handle;
+},launch:(origin,enemy,owner)=>{
  const aim=enemy.model.root.position.clone().sub(origin).normalize();
  const obj=mesh(tracerGeometry,0xffcd78,...origin.toArray());obj.scale.set(2,.45,2);
  obj.quaternion.setFromUnitVectors(v(0,1,0),aim);
- shells.push({obj,velocity:aim.clone().multiplyScalar(60),friendly:true,drone:true,source:owner,life:1});
+ shells.push({obj,velocity:aim.clone().multiplyScalar(60),friendly:true,drone:true,source:owner,life:1.6});
  effects.droneFlash(origin,aim);notifyFx('droneFlash',origin,aim);
 },repair:i=>{if(i===0)hp=Math.min(playerMaxHp,hp+3);else peerHp=Math.min(playerMaxHp,peerHp+3)}}):null;
+const foot=defense?createInfantry(scene,box,ground,(a,b)=>{
+ const delta=b.clone().sub(a),range=delta.length();
+ return range<48&&!world.castRay(new R.Ray(a,delta.normalize()),range,true);
+},(x,z)=>!obstacles.some(b=>Math.abs(b.x-x)<b.w/2+.35&&Math.abs(b.z-z)<b.d/2+.35)&&
+ !walls.some(w=>w.alive&&Math.abs(w.group.position.x-x)<w.w/2+.35&&Math.abs(w.group.position.z-z)<w.d/2+.35),
+ (a,b)=>{effects.smallArms(a,b);notifyFx('smallArms',a,b)}):null;
 let defensePress=0,peerPress=0;
 function setArcadeHud(label){
  const hud=$('arcadeHud');hud.textContent=label;
@@ -259,7 +275,7 @@ function destroyVehicle(model){
 }
 function projectiles(){
  for(let i=shells.length-1;i>=0;i--){
-  const s=shells[i],p=s.obj.position;s.velocity.y-=3*dt;
+  const s=shells[i],p=s.obj.position;if(!s.drone)s.velocity.y-=3*dt;
   const delta=s.velocity.clone().multiplyScalar(dt);
   // A short game-space margin lets the successful parry burst clear the hull.
   if(!s.friendly&&arcade){
@@ -275,6 +291,8 @@ function projectiles(){
    }
   }
   const hit=world.castRayAndGetNormal(new R.Ray(p,delta.clone().normalize()),delta.length(),true,undefined,undefined,undefined,s.source?.rigid);
+  const footHit=foot?.strike(p,delta.clone().normalize(),hit?.timeOfImpact??delta.length());
+  if(footHit!=null){scene.remove(s.obj);shells.splice(i,1);continue}
   if(hit){
    p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);
    const handle=hit.collider.handle,owner=hit.collider.parent()?.handle,hitPlayer=owner===body.handle;
@@ -418,7 +436,7 @@ function turnBarrel(yaw,pitch,model=player,yawRate=+$('yaw').value,pitchRate=+$(
   for(let i=0;i<count;i++){
    const before=joint[axis];joint[axis]+=movement/count;
    const next=clearance(model);
-   if(next<2.719 && next<=room+.00001){joint[axis]=before;obstructed=true;break}
+   if(next<2.719 && (room>=2.719||next<room-.000001)){joint[axis]=before;obstructed=true;break}
    room=next;
   }
  }
@@ -565,12 +583,25 @@ function ai(){
   }else e.warning=null;
  }
 }
+let nextSupport=32,supportIndex=0;
 function defenseMission(){
+ if(t>=nextSupport){
+  nextSupport=t+32;
+  if(allies.filter(a=>a.hp>0).length<4){
+   const pads=[[-24,24],[20,32],[-20,36],[32,28]];
+   const vehicles=[player,buddy,...allies.map(a=>a.model),...enemies.map(a=>a.model)];
+   for(let i=0;i<pads.length;i++){
+    const [x,z]=pads[supportIndex++%pads.length],pad=navigate.nearest(x,z);
+    if(vehicles.some(m=>m?.rigid&&Math.hypot(m.root.position.x-pad.x,m.root.position.z-pad.z)<5))continue;
+    spawnEnemy(pad.x,pad.z,allies.length,true);break;
+   }
+  }
+ }
  if(wave&&enemies.some(e=>e.hp>0))return;
  if(wave===3){finish(true);return}
  if((nextWave-=dt)>0)return;
  wave++;nextWave=4;
- const lanes=wave===1?[-32,6]:wave===2?[-34,31,3]:[-32,0,31,-18];
+ const lanes=wave===1?[-32,6,30]:wave===2?[-34,31,3,-16]:[-32,0,31,-18,18];
  if(joined)lanes.push(wave%2?7:-7);
  lanes.forEach((x,i)=>spawnEnemy(x,(wave===1?-44:wave===2?-64:-57)-i*4,enemies.length));
 }
@@ -598,7 +629,10 @@ function tick(){
  const hullPitch=Math.asin(T.MathUtils.clamp(forward.y,-1,1));
  if(!$( 'stab' ).checked)elevation=T.MathUtils.clamp(elevation+hullPitch-previousPitch,-.7,.48);
  previousPitch=hullPitch;previousYaw=yaw;if(hp>0)aim();if(joined&&peerHp>0)peerAim();if(stage===2||defense)ai();projectiles();if(done)return;
- if(defense)defenseMission();
+ if(defense){
+  foot.update(t,dt,[hp>0?player:null,joined&&peerHp>0?buddy:null,...allies.filter(a=>a.hp).map(a=>a.model),...enemies.filter(a=>a.hp).map(a=>a.model)].filter(Boolean));
+  defenseMission();
+ }
  else {
  if(stage===0&&walls.every(w=>!w.alive))stage=1;
  if(stage===1&&atGate(-40))stage=2;
@@ -638,7 +672,7 @@ function pose(m,health){
  return [m.root.position.toArray(),m.root.quaternion.toArray(),m.turret.rotation.y,m.gun.rotation.x,health,m.belts,m.wheels.map(w=>w.position.y),m.kickTime,v().copy(m.rigid.linvel()).toArray(),m.revealedUntil??0];
 }
 function broadcast(){
- room.send({type:'state',arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
+ room.send({type:'state',infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
   host:pose(player,hp),peer:pose(buddy,peerHp),peerHp,peerCooldown,peerBlocked,peerMarker,peerImpact,notice:noticeUntil>t?hitNotice:'',
   friends:allies.map(e=>pose(e.model,e.hp)),targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
   rounds:shells.map(s=>[s.obj.position.toArray(),s.obj.quaternion.toArray(),!!s.drone]),events});
@@ -665,8 +699,9 @@ function receiveState(s){
   previousYaw=yaw;previousPitch=pitch;
  }
  copyPose(player,s.host);copyPose(buddy,s.peer);
+ if(foot&&s.infantry)foot.receive(s.infantry,s.arcade.t);
  if(arcade&&s.arcade){arcade.receive(s.arcade,[player,buddy]);setArcadeHud(s.arcadeHud)}
- s.friends.forEach((data,i)=>{allies[i].hp=data?.[4]??0;copyPose(allies[i].model,data)});
+ s.friends.forEach((data,i)=>{if(!allies[i])spawnEnemy(0,24,i,true);allies[i].hp=data?.[4]??0;copyPose(allies[i].model,data)});
  s.targets.forEach((data,i)=>{
   if(!enemies[i])spawnEnemy(0,-65,i);
   enemies[i].hp=data?.[4]??0;enemies[i].motion=v().fromArray(data?.[8]??[0,0,0]);copyPose(enemies[i].model,data);
@@ -681,6 +716,7 @@ function receiveState(s){
  for(const [kind,p,d] of s.events){
   if(kind==='shot')effects.flash(v().fromArray(p),v().fromArray(d));
   if(kind==='parry'||kind==='droneFlash')effects[kind](v().fromArray(p),v().fromArray(d));
+  if(kind==='smallArms')effects.smallArms(v().fromArray(p),v().fromArray(d));
   if(kind==='rubble')effects.rubble(v().fromArray(p));
   if(kind==='impact')effects.impact(v().fromArray(p));
  }
@@ -718,6 +754,14 @@ function networkTick(){
  else broadcast();
 }
 const drawRadar=makeRadar($('radar'),bounds,obstacles);
+const drawAtlas=makeRadar($('atlas'),bounds,obstacles);
+const mapPanel=$('mapPanel');
+let reports=[],nextReport=0;
+function toggleMap(open){
+ mapPanel.hidden=!open;
+ if(open){fire=false;precise=false;keys.clear();document.exitPointerLock?.();$('closeMap').focus()}
+}
+$('openMap').onclick=()=>toggleMap(true);$('closeMap').onclick=()=>toggleMap(false);
 let precise=false;
 const canvas=renderer.domElement;
 canvas.addEventListener('pointerdown',()=>{if($('audioOn').checked)sound.enable().catch(()=>{})});
@@ -733,6 +777,8 @@ document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElemen
 addEventListener('blur',()=>{keys.clear();fire=false});
 addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){const sensitivity=precise ? .42 : 1;heading-=e.movementX*.0024*sensitivity;elevation=T.MathUtils.clamp(elevation-e.movementY*.002*sensitivity,-.7,.48)}});
 addEventListener('keydown',e=>{
+ if(!e.repeat&&e.code==='KeyM'){toggleMap(mapPanel.hidden);e.preventDefault();return}
+ if(!mapPanel.hidden){if(e.code==='Escape')toggleMap(false);return}
  if(e.target instanceof HTMLInputElement)return;
  if(e.code==='Space')e.preventDefault();keys.add(e.code);
  if(e.repeat)return;
@@ -754,12 +800,31 @@ renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));l
   const p=e.model.root.position;
   e.model.root.visible=!acrossClosedDivider(local.root.position,p)&&(!inGrass(p.x,p.z)||spotted(local,e));
  }
- drawRadar({grass:defense?grassTiles:[],walls,base,local,friends:[...allies.filter(a=>a.hp>0).map(a=>a.model),visiting?player:buddy],
-  foes:enemies.filter(e=>local&&e.model.root.position.distanceTo(local.root.position)<62&&spotted(local,e)).map(e=>e.model)});
+ const visibleFoes=enemies.filter(e=>local&&spotted(local,e));
+ const chart={grass:defense?grassTiles:[],walls,base,local,friends:[...allies.filter(a=>a.hp>0).map(a=>a.model),visiting?player:buddy],
+  foes:visibleFoes.filter(e=>e.model.root.position.distanceTo(local.root.position)<62).map(e=>e.model)};
+ drawRadar(chart);
+ if(now>=nextReport&&local){
+  nextReport=now+3500;reports=[];
+  for(const e of enemies){
+   if(!e.hp||visibleFoes.includes(e))continue;
+   const p=e.model.root.position,x=Math.round(p.x/16)*16,z=Math.round(p.z/16)*16;
+   if(!reports.some(([cx,cz])=>cx===x&&cz===z))reports.push([x,z]);
+  }
+ }
+ if(!mapPanel.hidden){
+  const units=foot?.troops.filter(u=>u.hp&&u.friendly).map(u=>({...u.root.position,friendly:true}))??[];
+  drawAtlas({...chart,large:true,foes:visibleFoes.map(e=>e.model),reports,infantry:units});
+ }
  $('status').style.setProperty('--armor',((visiting?lastState?.peerHp??playerMaxHp:hp)/playerMaxHp*100)+'%');
  const loading=visiting?lastState?.peerCooldown??0:cooldown;
  $('bore').style.borderColor=loading>0?'#ffc777':'#e1ffe4';
  $('status').style.setProperty('--loaded',((1-loading/reloadSeconds)*100)+'%');
  const belts=visiting?lastState?.peer?.[5]:player.belts;
  sound.running(belts?(Math.abs(belts[0])+Math.abs(belts[1]))/2:0, !done&&(visiting?lastState?.peerHp:hp)>0,$('audioOn').checked);
+ if(flag){
+  const pos=flag.geometry.attributes.position;
+  for(let i=0;i<pos.count;i++){const x=pos.getX(i);pos.setZ(i,x*.14*Math.sin(x*1.55-now*.005)+x*.06*Math.sin(x*2.7-now*.008))}
+  pos.needsUpdate=true;
+ }
  renderer.render(scene,camera)});

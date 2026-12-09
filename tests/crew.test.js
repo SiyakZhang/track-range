@@ -79,13 +79,24 @@ function fixture(){
    }
    return {end:player.root.position.z,rollback,middleSpeed,pitch,maxAirborne};
   },
+  infantryAndGrass(){
+   const [a,b]=foot.troops;
+   const pos=a.root.position.clone().add(v(0,1,2));
+   shot(pos,v(0,0,-1),true,null);projectiles();
+   body.setTranslation(b.root.position.clone().add(v(0,1,0)),true);world.step();syncVehicle(player);
+   foot.update(0,dt,[player]);
+   body.setTranslation(v(0,1,8),true);world.step();syncVehicle(player);
+   for(let n=0;n<450;n++)turnBarrel(Math.PI,0);
+   return {shot:a.hp,crushed:b.hp,grass:inGrass(player.root.position.x,player.root.position.z),yaw:player.turret.rotation.y,blocked};
+  },
+  callSupport(){nextSupport=t;defenseMission()},
   droneSortie(){
-   body.setTranslation(v(8,1,16),true);spawnEnemy(8,24,0);world.step();syncVehicle(player);
+   body.setTranslation(v(8,1,16),true);spawnEnemy(-32,24,0);world.step();syncVehicle(player);
    const enemy=enemies[0],drone=scene.children.find(o=>o.userData.rotors);
    let launchHeight=null,launchFrame=-1,hitFrame=-1;
    const flash=effects.droneFlash;effects.droneFlash=(p,d)=>{launchHeight=p.y;return flash(p,d)};
    arcade.update(0,[player,null],enemies);const deck=drone.position.y;
-   for(let frame=1;frame<=125;frame++){
+   for(let frame=1;frame<=180;frame++){
     t=frame*dt;arcade.update(t,[player,null],enemies);
     if(launchHeight!==null&&launchFrame<0)launchFrame=frame;
     projectiles();if(enemy.hp<2){hitFrame=frame;break}
@@ -143,7 +154,7 @@ test('LAN crew and defense objectives',async t=>{
    assert.equal(await p.evaluate(()=>typeof window.probe),'undefined');
    await p.locator('#deploy').click();
    await p.waitForFunction(()=>!!window.probe);
-   assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,2);
+   assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,3);
    await p.close();
   });
   await t.test('opening wall conceals the first wave from spotting and lock',async()=>{
@@ -168,12 +179,21 @@ test('LAN crew and defense objectives',async t=>{
    assert.ok(await h.evaluate(()=>window.probe.incoming())<initial);
    await h.close();
   });
+  await t.test('expand map, shell and overrun infantry, rotate turret in grass',async()=>{
+   const h=await open(origin+'?level=defense');await h.keyboard.press('m');assert.ok(await h.locator('#mapPanel').isVisible());
+   await h.locator('#closeMap').click();assert.ok(await h.locator('#mapPanel').isHidden());
+   const state=await h.evaluate(()=>window.probe.infantryAndGrass());
+   assert.equal(state.shot,0);assert.equal(state.crushed,0);assert.ok(state.grass&&!state.blocked&&Math.abs(state.yaw)>3,JSON.stringify(state));
+   await h.close();
+  });
   await t.test('mid-session join, second driver, shared waves and victory',async()=>{
    const h=await open(origin+'?level=defense');await step(h,150);
    await h.locator('#hostRoom').click();await h.waitForFunction(()=>document.querySelector('#invite').value);
    const invite=new URL(await h.locator('#invite').inputValue());invite.host=new URL(origin).host;
    const g=await open(invite.href);await h.waitForFunction(()=>window.probe.state().joined);
    await step(h,3);await g.waitForFunction(()=>window.probe.state().snapshot?.wave===1);
+   await h.evaluate(()=>window.probe.callSupport());await step(h,3);
+   await g.waitForFunction(()=>window.probe.state().friendHp.length===4);
    const start=await h.evaluate(()=>window.probe.state().peerZ);
    await g.keyboard.down('w');await g.evaluate(()=>window.probe.guestFire(true));await step(g,3);
    await h.waitForFunction(()=>window.probe.state().input.includes('KeyW'));

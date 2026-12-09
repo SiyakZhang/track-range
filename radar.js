@@ -2,7 +2,7 @@
  const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
  const scale=Math.min((w-12)/(bounds.half*2),(h-12)/(bounds.south-bounds.north));
  const px=x=>w/2+x*scale,pz=z=>6+(z-bounds.north)*scale;
- return function draw({grass,walls,friends,foes,local,base}){
+ return function draw({grass,walls,friends,foes,local,base,reports=[],infantry=[],large=false}){
   ctx.clearRect(0,0,w,h);
   ctx.strokeStyle='#89b7ad32';ctx.lineWidth=1;
   for(let x=-bounds.half;x<bounds.half;x+=12){ctx.beginPath();ctx.moveTo(px(x),6);ctx.lineTo(px(x),h-6);ctx.stroke()}
@@ -17,8 +17,20 @@
    ctx.save();ctx.translate(px(p.x),pz(p.z));ctx.rotate(-yaw);ctx.fillStyle=color;ctx.beginPath();
    ctx.moveTo(0,-r);ctx.lineTo(r*.8,r*.8);ctx.lineTo(-r*.8,r*.8);ctx.closePath();ctx.fill();ctx.restore();
   }
-  if(base){ctx.strokeStyle='#ffcf78';ctx.lineWidth=2;ctx.strokeRect(px(0)-5,pz(29)-5,10,10)}
-  friends.forEach(m=>mark(m,'#8fe0a1',4));foes.forEach(m=>mark(m,'#ff8269',4));
-  mark(local,'#ffedba',6);
+  if(large){
+   ctx.font='bold 16px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+   for(const [x,z] of reports){
+    ctx.beginPath();ctx.arc(px(x),pz(z),scale*8,0,Math.PI*2);ctx.fillStyle='#df735a40';ctx.fill();
+    ctx.strokeStyle='#ef8b65';ctx.stroke();ctx.fillStyle='#ffd19c';ctx.fillText('?',px(x),pz(z));
+   }
+   for(const p of infantry){ctx.fillStyle=p.friendly?'#9de1a6':'#ff936e';ctx.fillRect(px(p.x)-2,pz(p.z)-2,4,4)}
+  }
+  if(base){
+   const x=px(base.position.x),z=pz(base.position.z);
+   ctx.strokeStyle='#ffe3aa';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-3,z+6);ctx.lineTo(x-3,z-7);ctx.stroke();
+   ctx.fillStyle='#f3544b';ctx.fillRect(x-2,z-7,9,6);
+  }
+  friends.forEach(m=>mark(m,'#8fe0a1',large?7:4));foes.forEach(m=>mark(m,'#ff8269',large?8:4));
+  mark(local,'#ffedba',large?9:6);
  };
 }

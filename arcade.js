@@ -53,7 +53,7 @@ function token(scene,x,y,z,symbol,tint){
  const marker=new T.Sprite(new T.SpriteMaterial({map}));marker.scale.set(2,2,1);marker.position.set(x,y,z);scene.add(marker);return marker;
 }
 const fresh=()=>({active:0,ready:0,helmet:0,drone:0,next:0,notice:'',until:0});
-export function createArcade({scene,ground,box,launch,repair}){
+export function createArcade({scene,ground,box,launch,repair,canSee}){
  const crews=[fresh(),fresh()];
  const items=prizes.map(([kind,x,z,symbol,tint])=>({kind,x,z,marker:token(scene,x,ground(z)+1.65,z,symbol,tint)}));
  const drones=crews.map(()=>{
@@ -73,7 +73,7 @@ export function createArcade({scene,ground,box,launch,repair}){
   const drone=drones[i],wasVisible=drone.visible;drone.visible=!!model&&on;
   if(!drone.visible)return;
   const lift=T.MathUtils.smoothstep(age,0,1.4);
-  const dest=new T.Vector3((i?-2:2)*lift,1.05+lift*(2.60+.16*Math.sin(t*2)),1.3).applyQuaternion(model.root.quaternion).add(model.root.position);
+  const dest=new T.Vector3((i?-2:2)*lift,1.05+lift*(5.80+.16*Math.sin(t*2)),1.3).applyQuaternion(model.root.quaternion).add(model.root.position);
   const elapsed=Math.max(0,t-(drone.userData.time??t));drone.userData.time=t;
   if(wasVisible)drone.position.lerp(dest,1-Math.exp(-elapsed*4));else drone.position.copy(dest);
   drone.rotation.z=T.MathUtils.clamp((drone.position.x-dest.x)*.16,-.23,.23);
@@ -89,13 +89,13 @@ export function createArcade({scene,ground,box,launch,repair}){
     item.marker.visible=false;c.until=t+2;
     if(item.kind==='repair'){repair(i);c.notice='拾取维修包 · 装甲 +3'}
     else if(item.kind==='helmet'){c.helmet=t+7;c.notice='拾取护盾'}
-    else{if(c.drone<=t){c.liftoff=t;c.next=t+1.6}c.drone=t+18;c.notice='无人机已升空'}
+    else{if(c.drone<=t){c.liftoff=t;c.next=t+1.6}c.drone=t+48;c.notice='无人机已升空'}
    }
    show(i,model,c.drone>t,t,t-(c.liftoff??t));
    if(c.drone>t&&t>=c.next){
-    let nearest=null,dist=22**2;
-    for(const e of enemies){if(e.hp<=0)continue;const d=e.model.root.position.distanceToSquared(p);if(d<dist){nearest=e;dist=d}}
-    if(nearest){launch(drones[i].position,nearest,model);c.next=t+2}
+    let nearest=null,dist=68**2;
+    for(const e of enemies){if(e.hp<=0)continue;const d=e.model.root.position.distanceToSquared(drones[i].position);if(d<dist&&canSee(drones[i].position,e,model)){nearest=e;dist=d}}
+    if(nearest){launch(drones[i].position,nearest,model);c.next=t+1.35}
    }
   }
  }
