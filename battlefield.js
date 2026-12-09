@@ -1,9 +1,12 @@
 // Positions are in game-map coordinates. The three approaches cross at the depot.
 export const field={half:56,north:-132,south:52};
 export const tileSize=8;
-export const blocks=[[-40,-96],[-16,-88],[16,-96],[40,-80],[-40,-56],[-16,-48],[0,-64],[24,-56],[-32,-24],[-16,-32],[24,-16],[40,-24],[-40,16],[-16,8],[24,16]].map(([x,z])=>[x,z,tileSize,tileSize]);
-export const bricks=[[-24,-80],[8,-80],[32,-64],[-32,-40],[0,-32],[24,-32],[-40,-8],[8,0],[32,0]];
-export const grassTiles=[[-32,-96],[0,-88],[24,-80],[-24,-64],[8,-56],[40,-48],[-40,-32],[8,-24],[32,-16],[-16,-8],[0,8],[16,24]];
+export const dividerZ=-8;
+const openings=[-40,-32,-24,-8,0,8,24,32,40];
+const divider=Array.from({length:15},(_,i)=>(i-7)*8);
+export const blocks=[[-40,-96],[-16,-88],[16,-96],[40,-80],[-40,-56],[-16,-48],[0,-64],[24,-56],[-32,-24],[-16,-32],[48,-16],[40,-24],[-40,16],[-16,8],[24,16]].concat(divider.filter(x=>!openings.includes(x)).map(x=>[x,dividerZ])).map(([x,z])=>[x,z,tileSize,tileSize]);
+export const bricks=[[-24,-80],[8,-80],[32,-64],[-32,-40],[0,-32],[24,-32],[8,0],[48,0]].concat(openings.map(x=>[x,dividerZ]));
+export const grassTiles=[[-32,-96],[0,-88],[24,-80],[-24,-64],[8,-56],[40,-48],[-40,-32],[8,-24],[32,-16],[-24,8],[0,8],[16,24]];
 export function inGrass(x,z){return grassTiles.some(([cx,cz])=>Math.abs(x-cx)<tileSize/2&&Math.abs(z-cz)<tileSize/2)}
 export const approaches=[
  [[-38,-78],[-31,-60],[-41,-35],[-24,-12],[-18,8],[-9,20]],

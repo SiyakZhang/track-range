@@ -148,5 +148,30 @@ export function createEffects(scene,ground,sound){
    if(p.dust)p.obj.position.y=ground(p.obj.position.z)+.1+(1-p.life/p.max)*.37;
   }
  }
- return {impact,wreck,update,flash:blast};
+ const brickChip=new T.BoxGeometry(.5,.25,.35),clay=new T.MeshStandardMaterial({color:0xb17c58,roughness:1});
+ function rubble(center){
+  for(let i=0;i<30;i++){
+   const x=(Math.random()-.5)*7.5,z=(Math.random()-.5)*7.5;
+   const at=center.clone().add(new T.Vector3(x,Math.random()*3-1,z));
+   const speed=new T.Vector3(x*.75,1+Math.random()*3,z*.75);
+   const obj=new T.Mesh(brickChip,clay);obj.position.copy(at);scene.add(obj);
+   particles.push({obj,chip:true,velocity:speed,life:.8+Math.random()*.65});
+   if(i%3===0)puff(at,speed.clone().multiplyScalar(.32),1.4,.85,0xad8d74);
+  }
+ }
+ function parry(p,outward){
+  sound.burst(p,'parry');
+  fireball(p,.83,.16);
+  for(let n=0;n<18;n++){
+   const velocity=outward.clone().multiplyScalar(3+Math.random()*5);
+   velocity.x+=(Math.random()-.5)*11;velocity.y+=(Math.random()-.25)*7;velocity.z+=(Math.random()-.5)*11;
+   puff(p,velocity,.13,.15+Math.random()*.16,0xffcf83,true);
+   if(n%3===0)puff(p,velocity.clone().multiplyScalar(.23),.58,.6+Math.random()*.36,0x928b7f);
+  }
+ }
+ function droneFlash(p,dir){
+  puff(p,dir.clone().multiplyScalar(2),.48,.11,0xffd193,true);
+  puff(p,dir.clone(),.25,.32,0xa5a19a);
+ }
+ return {impact,wreck,update,rubble,parry,droneFlash,flash:blast};
 }

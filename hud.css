@@ -9,3 +9,4 @@ body:not(.playing)>:not(#lobby):not(script){display:none}
 
 .playing #status::after{content:'';position:absolute;left:0;bottom:0;width:var(--loaded,100%);height:2px;background:#f3cc7f}
 #arcadeHud:not(:empty){max-width:28em;margin-top:6px;color:#ffe4a2;font-weight:600}
+#ret.parry-confirmed::after{content:"拦截成功";position:absolute;left:50%;top:32px;transform:translateX(-50%);border-top:2px solid #ffce82;color:#ffe8b9;font:bold 13px system-ui;letter-spacing:.12em;padding:4px 12px;white-space:nowrap;text-shadow:0 1px 3px #412f21;animation:parry-confirm .2s ease-out}@keyframes parry-confirm{from{opacity:.35;top:39px}to{opacity:1;top:32px}}

@@ -26,9 +26,9 @@ export function battlefieldAudio(camera){
   const distance=offset.length(),now=ctx.currentTime+Math.min(.25,distance/320);
   right.set(1,0,0).applyQuaternion(camera.quaternion);
   const pan=ctx.createStereoPanner();pan.pan.value=offset.normalize().dot(right)*.9;
-  const duration=kind==='wreck'?.86:kind==='shot'?.40:.25;
+  const duration=kind==='parry'?.17:kind==='wreck'?.86:kind==='shot'?.40:.25;
   const filter=ctx.createBiquadFilter();filter.type='lowpass';
-  filter.frequency.setValueAtTime((kind==='shot'?2400:1500)/(1+distance*.019),now);
+  filter.frequency.setValueAtTime((kind==='parry'?5800:kind==='shot'?2400:1500)/(1+distance*.019),now);
   filter.frequency.exponentialRampToValueAtTime(100,now+duration);
   const envelope=ctx.createGain();
   envelope.gain.setValueAtTime(.001,now);

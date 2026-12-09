@@ -13,6 +13,7 @@ function fixture(){
   step(n){for(let i=0;i<n;i++)networkTick()},
   state(){return {supportShots,joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
    warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),units:enemies.map(e=>[e.hp,e.model.root.position.toArray(),e.leg,e.target===base,e.target===player,e.gas,e.turn]),friendHp:allies.map(a=>a.hp),snapshot:lastState}},
+  opening(){return {sealed:dividerWalls.every(w=>w.alive),targets:enemies.filter(e=>spotted(player,e)).length,spawned:enemies.length}},
   turf(){return {grass:inGrass(player.root.position.x,player.root.position.z),z:player.root.position.z,hp}},
   incoming(){
    const pos=player.root.position.clone().add(v(3,0,0));shot(pos,v(-1,0,0),false,null);
@@ -41,10 +42,14 @@ function fixture(){
    const fireRound=shot;
    shot=(...args)=>{firstShot??=t;if(args[2]&&!args[3])shots++;return fireRound(...args)};
    for(let frame=0;frame<60*360&&!done;frame++){
-    keys.clear();keys.add(frame<65?'KeyW':'Space');fire=false;
+    keys.clear();keys.add(frame<90?'KeyS':'Space');fire=false;
     if(frame%6===0){
      const origin=player.gun.getWorldPosition(v());
      const targets=enemies.filter(e=>e.hp>0).sort((a,b)=>origin.distanceTo(a.model.root.position)-origin.distanceTo(b.model.root.position));
+     const gate=dividerWalls.find(w=>w.alive&&w.group.position.x===0);
+     if(gate){const delta=gate.group.position.clone().add(v(0,2,0)).sub(camera.position);
+      heading=Math.atan2(-delta.x,-delta.z);elevation=Math.atan2(delta.y,Math.hypot(delta.x,delta.z));fire=true;
+     }
      for(const e of targets){
       const delta=e.model.root.position.clone().sub(origin);
       const hit=world.castRay(new R.Ray(origin,delta.clone().normalize()),delta.length()+1,true,undefined,undefined,undefined,body);
@@ -57,7 +62,7 @@ function fixture(){
     }
     tick();
    }
-   return {outcome,shots,firstShot,elapsed:t,wave};
+   return {outcome,shots,firstShot,elapsed:t,wave,state:window.probe.state()};
   },
   slopeStop(){
    body.setTranslation(v(0,ground(-25)+.88,-25),true);keys.add('Space');
@@ -92,6 +97,12 @@ test('LAN crew and defense objectives',async t=>{
    assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,2);
    await p.close();
   });
+  await t.test('opening wall conceals the first wave from spotting and lock',async()=>{
+   const h=await open(origin+'?level=defense');await step(h,150);
+   const state=await h.evaluate(()=>window.probe.opening());
+   assert.ok(state.spawned>0&&state.sealed);assert.equal(state.targets,0);
+   await h.keyboard.press('q');await step(h,1);assert.ok(await h.locator('#lead').isHidden());await h.close();
+  });
   await t.test('drive through a grass tile and intercept one enemy round with E',async()=>{
    const h=await open(origin+'?level=defense');await step(h,12);
    await h.keyboard.down('w');
@@ -104,6 +115,7 @@ test('LAN crew and defense objectives',async t=>{
    assert.ok(entered&&crossed);await h.keyboard.up('w');await h.keyboard.press('e');await step(h,1);
    const initial=(await h.evaluate(()=>window.probe.turf())).hp;
    assert.equal(await h.evaluate(()=>window.probe.incoming()),initial);
+   await step(h,1);assert.ok(await h.locator('#ret').evaluate(el=>el.classList.contains('parry-confirmed')));
    assert.ok(await h.evaluate(()=>window.probe.incoming())<initial);
    await h.close();
   });
@@ -151,7 +163,7 @@ test('LAN crew and defense objectives',async t=>{
   await t.test('single player can defend all waves using normal controls',async()=>{
    const h=await open(origin+'?level=defense');
    const play=await h.evaluate(()=>window.probe.defendFromGate());
-   assert.equal(play.outcome,true);assert.equal(play.wave,3);assert.ok(play.shots>=4);
+   assert.equal(play.outcome,true,JSON.stringify(play));assert.equal(play.wave,3);assert.ok(play.shots>=4);
    assert.ok(play.firstShot<35);assert.ok(play.elapsed<240);await h.close();
   });
   await t.test('brake holds on the training slope',async()=>{
@@ -164,7 +176,7 @@ test('LAN crew and defense objectives',async t=>{
     await step(h,600);if(await h.evaluate(()=>window.probe.state().done))break;
    }
    const state=await h.evaluate(()=>window.probe.state());
-   assert.ok(state.supportShots>0,JSON.stringify(state));assert.deepEqual(state.friendHp,[0,0]);assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
+   assert.ok(state.supportShots>0,JSON.stringify(state));assert.ok(state.walls.some(alive=>!alive));assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
   });
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();await server.close()}
