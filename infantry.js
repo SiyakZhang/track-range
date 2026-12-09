@@ -12,11 +12,11 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
   box(0,1.63,0,.34,.15,.31,coat,root);
   box(.21,1.08,-.22,.15,.15,.65,0x424849,root);
   const legs=[-.12,.12].map(dx=>box(dx,.36,0,.15,.69,.18,0x484d43,root));
-  root.position.set(x,ground(z),z);
+  root.position.set(x,ground(z,x),z);
   troops.push({friendly,root,legs,home:x,spawnZ:z,path:[],planAt:0,leg:0,hp:2,delay:i*.28,fallen:0});
  }
  const dir=new T.Vector3(),local=new T.Vector3();
- function down(u){u.hp=0;u.fallen=0;u.root.rotation.z=1.45;u.root.position.y=ground(u.root.position.z)+.18}
+ function down(u){u.hp=0;u.fallen=0;u.root.rotation.z=1.45;u.root.position.y=ground(u.root.position.z,u.root.position.x)+.18}
  function update(t,dt,vehicles){
   for(const [i,u] of troops.entries()){
    const p=u.root.position;
@@ -28,7 +28,7 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
      // Try the next reinforcement lane even if a tank parks on this one.
      u.home=u.home>=20?-20:u.home+5;u.fallen-=.6;continue;
     }
-    p.set(x,ground(z),z);u.root.rotation.set(0,u.friendly?0:Math.PI,0);u.root.visible=true;
+    p.set(x,ground(z,x),z);u.root.rotation.set(0,u.friendly?0:Math.PI,0);u.root.visible=true;
     u.hp=2;u.delay=.4;u.path=[];u.planAt=t;u.fallen=0;
    }
    for(const model of vehicles){
@@ -54,7 +54,7 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
     if(dist<.25)u.path.shift();
     else{
      const x=p.x+dx/dist*step,z=p.z+dz/dist*step;
-     if(walkable(x,z)){p.set(x,ground(z),z);u.root.rotation.y=Math.atan2(-dx,-dz);u.legs.forEach((leg,k)=>leg.rotation.x=Math.sin(t*8+i+k*Math.PI)*.45)}
+     if(walkable(x,z)){p.set(x,ground(z,x),z);u.root.rotation.y=Math.atan2(-dx,-dz);u.legs.forEach((leg,k)=>leg.rotation.x=Math.sin(t*8+i+k*Math.PI)*.45)}
      else u.path=[];
     }
    }
@@ -90,7 +90,7 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
  }
  function snapshot(){return troops.map(u=>[u.root.position.x,u.root.position.z,u.root.rotation.y,u.hp,u.root.visible])}
  function receive(rows,t){rows.forEach(([x,z,yaw,hp,visible],i)=>{
-  const u=troops[i];u.hp=hp;u.root.visible=visible;u.root.rotation.set(0,yaw,hp?0:1.45);u.root.position.set(x,ground(z)+(hp?0:.18),z);
+  const u=troops[i];u.hp=hp;u.root.visible=visible;u.root.rotation.set(0,yaw,hp?0:1.45);u.root.position.set(x,ground(z,x)+(hp?0:.18),z);
   u.legs.forEach((leg,k)=>leg.rotation.x=hp?Math.sin(t*8+i+k*Math.PI)*.35:0);
  })}
  return {update,rayHit,strike,blast,snapshot,receive,troops};

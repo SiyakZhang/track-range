@@ -1,8 +1,9 @@
+import {dressValley} from './valley.js';
 import {createInfantry} from './infantry.js';
 import {buildGrass,makeBrickMaterial,createArcade} from './arcade.js';
 import {battlefieldAudio} from './audio.js';
 import {makeRadar} from './radar.js';
-import {field,blocks,bricks,baseZ,dividerZ,grassTiles,tileSize,inGrass,approaches,makeNavigator} from './battlefield.js';
+import {field,fieldHeight,blocks,bricks,baseZ,dividerZ,grassTiles,tileSize,inGrass,approaches,makeNavigator} from './battlefield.js';
 import {roomLink,visiting,defense} from './room.js';
 import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
@@ -41,7 +42,7 @@ function box(x,y,z,w,h,d,color,parent){
 }
 const obstacles=[];
 function solid(x,y,z,w,h,d,color){
- if(y-h/2<ground(z)+1.6)obstacles.push({x,z,w,d});
+ if(y-h/2<ground(z,x)+1.6)obstacles.push({x,z,w,d});
  const o=box(x,y,z,w,h,d,color);
  o.userData.collider=world.createCollider(R.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,y,z));
  return o;
@@ -51,7 +52,8 @@ const sun=new T.DirectionalLight(0xffe6b8,2.5);
 sun.position.set(-28,55,18);sun.castShadow=true;scene.add(sun,sun.target);
 Object.assign(sun.shadow.camera,{left:-45,right:45,top:45,bottom:-45,far:150});sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.035;
 // Six-unit vertical curves connect the level road to the constant grade.
-function ground(z){
+function ground(z,x=0){
+ if(defense)return fieldHeight(z,x);
  const run=-z-9;
  if(run<=0)return 0;
  if(run<6)return .28*run*run/12;
@@ -62,28 +64,52 @@ function ground(z){
 const bounds=defense?field:{half:32,north:-108,south:40};
 const edge=bounds.half-1;
 const verts=[],indices=[];
-const rows=[bounds.south,...Array.from({length:32},(_,i)=>-9-i),bounds.north];
-for(const z of rows)verts.push(-edge,ground(z),z,edge,ground(z),z);
-for(let i=0;i<2*(rows.length-1);i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
+if(defense){
+ const columns=bounds.half/2+1;
+ for(let z=bounds.north;z<=bounds.south;z+=4)for(let x=-bounds.half;x<=bounds.half;x+=4){
+  const a=verts.length/3;verts.push(x,ground(z,x),z);
+  if(x<bounds.half&&z<bounds.south)indices.push(a,a+columns,a+1,a+columns,a+columns+1,a+1);
+ }
+}else{
+ const rows=[bounds.south,...Array.from({length:32},(_,i)=>-9-i),bounds.north];
+ for(const z of rows)verts.push(-edge,ground(z),z,edge,ground(z),z);
+ for(let i=0;i<2*(rows.length-1);i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
+}
+function foundation(x,z,w,d){
+ const heights=[ground(z,x)];
+ for(const dx of [-w/2,w/2])for(const dz of [-d/2,d/2])heights.push(ground(z+dz,x+dx));
+ return [Math.min(...heights),Math.max(...heights)];
+}
 
 // The visual terrain is built by createTracks, using the same height profile.
 const terrainCollider=world.createCollider(R.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(indices)));
+if(defense){
+ // Low perimeter barriers follow each flank instead of enclosing the valley in tall cliffs.
+ for(const x of [-edge,edge])for(let z=bounds.north;z<bounds.south;z+=8){
+  const y=ground(z+4,x);solid(x,y-.3,z+4,1,3.4,8,0x8d8271);
+ }
+ for(const z of [bounds.north,bounds.south])solid(0,.5,z,edge*2+1,2,1,0x8d8271);
+ dressValley(scene,bounds,ground,solid);
+}else{
 for(const x of [-edge,edge])solid(x,5,(bounds.south+bounds.north)/2,1,20,bounds.south-bounds.north,0xa77866);
 for(const z of [bounds.north,bounds.south])solid(0,5,z,edge*2+1,18,1,0xb98c72);
+}
 let seed=122;function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
-for(let i=0;i<95;i++){
+for(let i=0;i<(defense?46:95);i++){
  const x=(bounds.half+4+random()*55)*(i%2?1:-1), z=35-random()*180;
- const rock=mesh(new T.DodecahedronGeometry(1),i%3?0xba816d:0x947079,x,1+ground(z),z);
- rock.scale.set(3+random()*10,4+random()*19,4+random()*9);rock.rotation.y=random()*6;
+ const rock=mesh(new T.DodecahedronGeometry(1),i%3?0xba816d:0x947079,x,1+ground(z,x),z);
+ rock.scale.set(3+random()*10,4+random()*(defense?8:19),4+random()*9);rock.rotation.y=random()*6;
 }
 for(let z=30;z>-98;z-=5)for(const x of [-9,9]){
  const tile=box(x,ground(z)+.04,z,.22,.06,2,0xf5cd81);tile.rotation.x=Math.atan((ground(z-1)-ground(z+1))/2);
 }
+const concreteCover=[];
 if(!defense)decorateRange({box,solid,ground});
 if(defense){
  for(const [x,z,w,d] of blocks){
-  const y=ground(z-4)+(z===dividerZ?8:5.6),bottom=ground(z+4)-.1;
+  const [low,high]=foundation(x,z,w,d),y=high+(z===dividerZ?8:5.6),bottom=low-.1;
   solid(x,(y+bottom)/2,z,w,y-bottom,d,0x66757a);
+  concreteCover.push({x,z,w,d,bottom,top:y});
   for(const dx of [-3.3,3.3])for(const side of [-1,1])box(x+dx,(bottom+y)/2,z+side*(d/2-.08),.55,y-bottom,.25,0x89918c);
   box(x,y-.55,z,w,.17,d+.06,0x485a61);
   box(x,y+.08,z,w,.16,d,0xa4afa9);
@@ -95,7 +121,7 @@ const brickMaterial=defense?makeBrickMaterial():null;
 for(const [x,z] of (defense?bricks:[[-6,-4],[0,-4],[6,-4]])){
  const group=new T.Group();scene.add(group);
  const w=defense?tileSize:4.4,d=defense?tileSize:.88;
- const bottom=ground(z+d/2),h=(defense?(z===dividerZ?8:4.8):2.4)+ground(z-d/2)-bottom;
+ const [bottom,top]=foundation(x,z,w,d),h=(defense?(z===dividerZ?8:4.8):2.4)+top-bottom;
  if(defense){
   const block=new T.Mesh(cube,brickMaterial);block.scale.set(w,h,d);block.position.y=h/2;block.castShadow=block.receiveShadow=true;group.add(block);
   for(const top of [0,h-.25])box(0,top+.125,0,w,.25,d,0x997359,group);
@@ -130,7 +156,9 @@ function spotted(local,e){
   const point=ray.intersectBox(new T.Box3(v(x-w/2,low,z-d/2),v(x+w/2,high,z+d/2)),v());
   return point&&start.distanceToSquared(point)<start.distanceToSquared(end);
  }
- return !blocks.some(([x,z,w,d])=>cross(x,z,w,d,ground(z+4)-.1,ground(z-4)+(z===dividerZ?8:5.6)))&&
+ const samples=Math.ceil(start.distanceTo(end)/2);
+ for(let i=1;i<samples;i++){const u=i/samples,x=start.x+(end.x-start.x)*u,z=start.z+(end.z-start.z)*u;if(ground(z,x)>start.y+(end.y-start.y)*u)return false}
+ return !concreteCover.some(b=>cross(b.x,b.z,b.w,b.d,b.bottom,b.top))&&
  !walls.some(w=>w.group.visible&&w.group.parent&&cross(w.group.position.x,w.group.position.z,w.w,w.d,w.group.position.y,w.group.position.y+w.group.children[0].scale.y));
 }
 function navigationGrid(){
@@ -138,7 +166,7 @@ function navigationGrid(){
  return makeNavigator([...obstacles,...barricades]);
 }
 let navigate=defense?navigationGrid():null;
-const terrain=createTracks(scene,ground,bounds);
+const terrain=createTracks(scene,ground,bounds,defense);
 const environment=new RoomEnvironment();
 const generator=new T.PMREMGenerator(renderer);
 scene.environment=generator.fromScene(environment,.05).texture;
@@ -178,11 +206,11 @@ const enemies=[],allies=[];
 function spawnEnemy(x,z,i,ally=false){
  if(defense){const spawn=navigate.nearest(x,z);x=spawn.x;z=spawn.z}
  const model=tank(ally?0x657a4a:i?0x795368:0x924f43,ally?'olive':i%2?'plum':'rust');
- model.root.position.set(x,ground(z)+.83,z);
+ model.root.position.set(x,ground(z,x)+.83,z);
  model.root.rotation.y=ally?0:defense?Math.PI:-Math.PI/2;
- const rigid=chassis(model,x,ground(z)+.86,z);
+ const rigid=chassis(model,x,ground(z,x)+.86,z);
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.15,.42,1.38).setTranslation(0,.69,-.05).setDensity(0),rigid);
- (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
+ (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z,x),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
 }
 if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true);spawnEnemy(-22,22,2,true)}
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
@@ -231,7 +259,7 @@ function startBuddy(){
  if(buddy?.rigid)return;
  buddy=tank(0x547f78,'blue');
  const p=hp>0?player.root.position:v(0,1,20);
- chassis(buddy,T.MathUtils.clamp(p.x+5,-26,26),ground(p.z)+1.2,p.z);
+ chassis(buddy,T.MathUtils.clamp(p.x+5,-26,26),ground(p.z,T.MathUtils.clamp(p.x+5,-26,26))+1.2,p.z);
  buddy.barrel=world.createCollider(R.ColliderDesc.cuboid(.105,.105,barrelLength/2).setDensity(0),buddy.rigid);
  syncBarrelCollider(buddy,buddy.barrel);peerHp=playerMaxHp;peerCooldown=0;peerAnchor.copy(buddy.root.position);
 }
@@ -342,7 +370,7 @@ function applyDrive(model,gas,turn,brake){
  const rigid=model.rigid,pos=rigid.translation(),rot=new T.Quaternion().copy(rigid.rotation());
  const up=v(0,1,0).applyQuaternion(rot),forward=v(0,0,-1).applyQuaternion(rot),side=v(1,0,0).applyQuaternion(rot);
  const speed=v().copy(rigid.linvel()).dot(forward),reversing=gas*speed<-.35;
- model.throttle=T.MathUtils.damp(model.throttle,gas,brake||reversing?5:1.35,dt);
+ model.throttle=T.MathUtils.damp(model.throttle,gas,brake||reversing?5:1.8,dt);
  model.steering=T.MathUtils.damp(model.steering,turn,3,dt);
  const limit=model.throttle<0?5:12;
  const impulses=[];
@@ -360,7 +388,7 @@ function applyDrive(model,gas,turn,brake){
    let distance=hit?.timeOfImpact??1.32,depth=0;
    if(hit?.collider.handle===terrainCollider.handle){
     const contact=point.clone().addScaledVector(up,-distance);
-    depth=ground(contact.z)-terrain.surfaceHeight(contact.x,contact.z);
+    depth=ground(contact.z,contact.x)-terrain.surfaceHeight(contact.x,contact.z);
     distance+=depth/Math.max(.4,up.y);
    }
    model.wheels[s*wheelStations.length+i].position.y=T.MathUtils.clamp(.34-distance,-.78,-.18);
@@ -374,7 +402,7 @@ function applyDrive(model,gas,turn,brake){
    const support=brake?load/normalGravity:0;
    const grip=.83-Math.max(0,depth)*1.2;
    const traction=brake?-along*1.55:powered?
-    T.MathUtils.clamp((model.belts[s]-along)*1.18,-4.8,4.8):-along*.17;
+    T.MathUtils.clamp((model.belts[s]-along)*1.30,-5.4,5.4):-along*.17;
    const force=forward.clone().multiplyScalar(traction-support*gravity.dot(forward))
     .addScaledVector(side,-vel.dot(side)*2.4-support*gravity.dot(side)).clampLength(0,load*grip);
    impulses.push([up.clone().multiplyScalar(load*dt),point]);
@@ -761,7 +789,7 @@ function networkTick(){
  else broadcast();
 }
 const drawRadar=makeRadar($('radar'),bounds,obstacles);
-const drawAtlas=makeRadar($('atlas'),bounds,obstacles);
+const drawAtlas=makeRadar($('atlas'),bounds,obstacles,defense?ground:null);
 const mapPanel=$('mapPanel');
 let reports=[],nextReport=0;
 function toggleMap(open){

@@ -20,9 +20,9 @@ export function createEffects(scene,ground,sound){
  function wave(p,radius,duration){
   const material=new T.MeshBasicMaterial({color:0xffe3ab,transparent:true,opacity:.58,side:T.DoubleSide,depthWrite:false});
   const obj=new T.Mesh(ring,material);
-  obj.position.set(p.x,ground(p.z)+.16,p.z);
-  const slope=(ground(p.z+.1)-ground(p.z-.1))/.2;
-  obj.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),new T.Vector3(0,1,-slope).normalize());
+  obj.position.set(p.x,ground(p.z,p.x)+.16,p.z);
+  const slope=(ground(p.z+.1,p.x)-ground(p.z-.1,p.x))/.2;
+  obj.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),new T.Vector3(-(ground(p.z,p.x+.1)-ground(p.z,p.x-.1))/.2,1,-slope).normalize());
   obj.scale.setScalar(.3);scene.add(obj);waves.push({obj,age:0,radius,duration});
  }
  function fireball(p,radius,duration){
@@ -98,7 +98,7 @@ export function createEffects(scene,ground,sound){
    const a=(i/32+Math.random()*.018)*Math.PI*2;
    const ray=new T.Vector3(Math.cos(a),0,Math.sin(a));
    const start=p.clone().addScaledVector(ray,.3);
-   start.y=ground(start.z)+.12;
+   start.y=ground(start.z,start.x)+.12;
    const lateral=1-Math.abs(ray.dot(dir));
    const speed=(5.8+5*lateral)*( .85+Math.random()*.3);
    puff(start,ray.multiplyScalar(speed),1.05+Math.random()*.58,.85+Math.random()*.45,0x986e49);
@@ -142,12 +142,12 @@ export function createEffects(scene,ground,sound){
    }
    p.obj.position.addScaledVector(p.velocity,dt);
    if(p.chip){
-    const floor=ground(p.obj.position.z)+.08*p.obj.scale.y;
+    const floor=ground(p.obj.position.z,p.obj.position.x)+.08*p.obj.scale.y;
     if(p.obj.position.y<=floor&&p.velocity.y<0){
      p.obj.position.y=floor;p.velocity.y*=-.27;p.velocity.x*=.58;p.velocity.z*=.58;
     }
    }
-   if(p.dust)p.obj.position.y=ground(p.obj.position.z)+.1+(1-p.life/p.max)*.37;
+   if(p.dust)p.obj.position.y=ground(p.obj.position.z,p.obj.position.x)+.1+(1-p.life/p.max)*.37;
   }
  }
  const brickChip=new T.BoxGeometry(.5,.25,.35),clay=new T.MeshStandardMaterial({color:0xb17c58,roughness:1});

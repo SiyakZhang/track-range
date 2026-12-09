@@ -1,9 +1,19 @@
-﻿export function makeRadar(canvas,bounds,obstacles){
+﻿export function makeRadar(canvas,bounds,obstacles,height){
  const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
  const scale=Math.min((w-12)/(bounds.half*2),(h-12)/(bounds.south-bounds.north));
  const px=x=>w/2+x*scale,pz=z=>6+(z-bounds.north)*scale;
+ let relief;
+ if(height){
+  relief=document.createElement('canvas');relief.width=w;relief.height=h;
+  const layer=relief.getContext('2d');
+  for(let x=-bounds.half;x<bounds.half;x+=4)for(let z=bounds.north;z<bounds.south;z+=4){
+   const elevation=height(z+2,x+2);if(elevation<.2)continue;
+   layer.fillStyle='rgba(179,155,98,'+(.09+elevation*.075)+')';
+   layer.fillRect(px(x),pz(z),4*scale+.4,4*scale+.4);
+  }
+ }
  return function draw({grass,walls,friends,foes,local,base,reports=[],infantry=[],large=false}){
-  ctx.clearRect(0,0,w,h);
+  ctx.clearRect(0,0,w,h);if(relief)ctx.drawImage(relief,0,0);
   ctx.strokeStyle='#89b7ad32';ctx.lineWidth=1;
   for(let x=-bounds.half;x<bounds.half;x+=12){ctx.beginPath();ctx.moveTo(px(x),6);ctx.lineTo(px(x),h-6);ctx.stroke()}
   for(let z=bounds.north;z<bounds.south;z+=12){ctx.beginPath();ctx.moveTo(5,pz(z));ctx.lineTo(w-5,pz(z));ctx.stroke()}

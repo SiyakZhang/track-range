@@ -29,12 +29,12 @@ export function buildGrass(scene,tiles,size,ground){
  const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
  for(const [cx,cz] of tiles){
   const left=cx-size/2,right=cx+size/2;
-  for(let z=cz-size/2;z<cz+size/2;z++){
-   const a=[left,ground(z)+.035,z],b=[right,a[1],z],c=[right,ground(z+1)+.035,z+1],d=[left,c[1],z+1];
+  for(let z=cz-size/2;z<cz+size/2;z++)for(let x=left;x<right;x++){
+   const a=[x,ground(z,x)+.035,z],b=[x+1,ground(z,x+1)+.035,z],c=[x+1,ground(z+1,x+1)+.035,z+1],d=[x,ground(z+1,x)+.035,z+1];
    tri(a,c,b,0x526d3d);tri(a,d,c,0x526d3d);
   }
   for(let i=0;i<520;i++){
-   const x=left+.24+rand()*(size-.48),z=cz-size/2+.24+rand()*(size-.48),y=ground(z),h=1.9+rand()*1.45;
+   const x=left+.24+rand()*(size-.48),z=cz-size/2+.24+rand()*(size-.48),y=ground(z,x),h=1.9+rand()*1.45;
    const tip=[x+.22,y+h,z+.16],shade=[0x668641,0x759452,0x8b9d58,0x486b3e][i%4];
    const joint=[x+.08,y+h*.60,z];
    tri([x-.14,y,z],[x+.14,y,z],tip,shade);tri(joint,[x+.32,y+h*.78,z+.08],[x+.41,y+h*.91,z+.13],shade);tri([x,y,z-.13],[x,y,z+.13],tip,shade);
@@ -55,7 +55,7 @@ function token(scene,x,y,z,symbol,tint){
 const fresh=()=>({active:0,ready:0,helmet:0,drone:0,next:0,notice:'',until:0});
 export function createArcade({scene,ground,box,launch,repair,canSee}){
  const crews=[fresh(),fresh()];
- const items=prizes.map(([kind,x,z,symbol,tint])=>({kind,x,z,marker:token(scene,x,ground(z)+1.65,z,symbol,tint)}));
+ const items=prizes.map(([kind,x,z,symbol,tint])=>({kind,x,z,marker:token(scene,x,ground(z,x)+1.65,z,symbol,tint)}));
  const drones=crews.map(()=>{
   const group=new T.Group();box(0,0,0,.78,.28,.56,0x376771,group);
   box(0,-.18,-.18,.36,.26,.38,0x222d32,group);
@@ -78,9 +78,9 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
   if(age>=1.4){
    if(target)dest.copy(target.model.root.position);
    // Cruise above the tallest cover in this level before crossing its footprint.
-   dest.y=ground(dest.z)+18;
+   dest.y=ground(dest.z,dest.x)+18;
    const move=dest.clone().sub(drone.position);
-   if(drone.position.y<ground(drone.position.z)+14){move.x=0;move.z=0}
+   if(drone.position.y<ground(drone.position.z,drone.position.x)+14){move.x=0;move.z=0}
    drone.position.add(move.clampLength(0,elapsed*12));
   }else if(wasVisible)drone.position.lerp(dest,1-Math.exp(-elapsed*4));else drone.position.copy(dest);
   drone.rotation.z=T.MathUtils.clamp((drone.position.x-dest.x)*.16,-.23,.23);

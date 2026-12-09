@@ -3,10 +3,21 @@ import * as T from 'three';
 
 // Tiles remain two triangles until a track touches them. Each edited tile keeps
 // a shared world-space sampling grid so impressions also meet across its edges.
-export function createTracks(scene,height,bounds={half:32,north:-108,south:40}){
+export function createTracks(scene,height,bounds={half:32,north:-108,south:40},valley=false){
  const tileSize=4, cells=40, step=tileSize/cells;
  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.97});
  const base=new T.Color(0xbf9264);
+ const shoulder=new T.Color(0x97916b),road=new T.Color(0xc7a77c),tint=new T.Color();
+ function paint(x,z,out){
+  out.copy(base);
+  if(valley){
+   const center=3*Math.sin(z*.045);
+   const verge=T.MathUtils.smoothstep(Math.abs(x-center),9,34);
+   out.copy(road).lerp(shoulder,verge*(.76+.17*Math.sin(z*.12+x*.08)));
+   out.multiplyScalar(.97+.04*Math.sin(x*.34+Math.cos(z*.18)));
+  }
+  return out;
+ }
  const tiles=new Map();
  const key=(x,z)=>x+','+z;
  function geometry(x,z,n){
@@ -15,8 +26,8 @@ export function createTracks(scene,height,bounds={half:32,north:-108,south:40}){
   const pos=g.attributes.position,colors=new Float32Array(pos.count*3);
   for(let i=0;i<pos.count;i++){
    const wz=z+pos.getZ(i)+2;
-   pos.setXYZ(i,x+pos.getX(i)+2,height(wz),wz);
-   base.toArray(colors,i*3);
+   pos.setXYZ(i,x+pos.getX(i)+2,height(wz,x+pos.getX(i)+2),wz);
+   paint(pos.getX(i),wz,tint).toArray(colors,i*3);
   }
   g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();return g;
  }
@@ -56,11 +67,11 @@ export function createTracks(scene,height,bounds={half:32,north:-108,south:40}){
      const ridge=Math.max(0,1-Math.abs(across-.337)/.055);
      const tread=1-T.MathUtils.smoothstep(Math.abs(along-.065),.015,.07);
      const change=taper*(.038*ridge-center*(.067+.035*tread));
-     const original=height(position.getZ(k)),old=position.getY(k)-original;
+     const original=height(position.getZ(k),position.getX(k)),old=position.getY(k)-original;
      const depth=change<0?Math.min(old,change):old<-.001?old:Math.max(old,change);
      position.setY(k,original+depth);
      const shade=1+Math.min(0,depth)*2.8;
-     color.setXYZ(k,base.r*shade,base.g*shade,base.b*shade);
+     paint(position.getX(k),position.getZ(k),tint);color.setXYZ(k,tint.r*shade,tint.g*shade,tint.b*shade);
     }
     for(let j=Math.max(0,loZ-1);j<=Math.min(cells,hiZ+1);j++)for(let i=Math.max(0,loX-1);i<=Math.min(cells,hiX+1);i++){
      const l=Math.max(0,i-1),r=Math.min(cells,i+1),b=Math.max(0,j-1),f=Math.min(cells,j+1);
@@ -76,7 +87,7 @@ export function createTracks(scene,height,bounds={half:32,north:-108,south:40}){
  function surfaceHeight(x,z){
   const tx=Math.floor(x/tileSize)*tileSize,tz=Math.floor(z/tileSize)*tileSize;
   const pos=tiles.get(key(tx,tz))?.mesh?.geometry.attributes.position;
-  if(!pos)return height(z);
+  if(!pos)return height(z,x);
   const u=(x-tx)/step,w=(z-tz)/step;
   const i=Math.min(cells-1,Math.floor(u)),j=Math.min(cells-1,Math.floor(w));
   const a=j*(cells+1)+i,b=a+cells+1;

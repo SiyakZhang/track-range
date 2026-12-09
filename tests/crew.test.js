@@ -146,6 +146,13 @@ function fixture(){
    hp=3;damageSmoke();const low=player.smokeDelay;
    hp=6;damageSmoke();return {full,low,afterRepair:player.smokeDelay};
   },
+  climbWestFlank(){
+   const z=-86;body.setTranslation(v(-21,.95,z),true);body.setRotation(new T.Quaternion().setFromAxisAngle(v(0,1,0),Math.PI/2),true);
+   keys.add('KeyW');for(let i=0;i<600&&body.translation().x>-62;i++)tick();
+   const p=body.translation(),hit=world.castRay(new R.Ray(v(p.x,15,p.z),v(0,-1,0)),20,true,undefined,undefined,undefined,body);
+   return {x:p.x,height:ground(p.z,p.x),physicsHeight:15-hit.timeOfImpact,grounded:player.touches.every(Boolean),
+    flat:[-120,-80,-40,-12,0,32].every(z=>[-30,0,30].every(x=>ground(z,x)===0))};
+  },
   slopeStop(){
    body.setTranslation(v(0,ground(-25)+.88,-25),true);keys.add('Space');
    for(let i=0;i<120;i++)tick();
@@ -278,6 +285,11 @@ test('LAN crew and defense objectives',async t=>{
    assert.equal(smoke.full,0);assert.ok(smoke.low>0);assert.equal(smoke.afterRepair,smoke.low);
    const sample=await h.evaluate(()=>window.probe.aimTrial());
    assert.ok(sample.fired>=25&&sample.hits>0&&sample.hits<sample.fired,JSON.stringify(sample));await h.close();
+  });
+  await t.test('defense valley stays level and tracks can climb the western flank',async()=>{
+   const h=await open(origin+'?level=defense');const climb=await h.evaluate(()=>window.probe.climbWestFlank());
+   assert.ok(climb.flat&&climb.x< -61&&climb.height>4.8&&climb.grounded,JSON.stringify(climb));
+   assert.ok(Math.abs(climb.physicsHeight-climb.height)<.03);await h.close();
   });
   await t.test('brake holds on the training slope',async()=>{
    const h=await open(origin+'?level=trial');

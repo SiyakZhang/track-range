@@ -1,14 +1,33 @@
 // Positions are in game-map coordinates. The three approaches cross at the depot.
-export const field={half:56,north:-132,south:52};
+export const field={half:72,north:-148,south:60};
+// Heights at four-unit grid nodes. The middle approaches and the base share the valley floor.
+function nodeHeight(x,z){
+ const ramp=n=>{const u=Math.min(1,Math.max(0,n));return u*u*(3-2*u)};
+ const west=5*ramp((-x-32)/29)*ramp((z+133)/30)*ramp((-z+9)/32);
+ const east=3*ramp((x-35)/27)*ramp((z+104)/26)*ramp((19-z)/29);
+ return west+east;
+}
+const heights=new Map();
+function vertexHeight(x,z){
+ const key=x*1024+z;
+ if(!heights.has(key))heights.set(key,nodeHeight(x,z));
+ return heights.get(key);
+}
+export function fieldHeight(z,x){
+ const left=Math.floor(x/4)*4,near=Math.floor(z/4)*4,u=(x-left)/4,v=(z-near)/4;
+ const b=vertexHeight(left+4,near),c=vertexHeight(left,near+4);
+ if(u+v<=1)return (1-u-v)*vertexHeight(left,near)+u*b+v*c;
+ return (u+v-1)*vertexHeight(left+4,near+4)+(1-v)*b+(1-u)*c;
+}
 export const tileSize=8;
 export const dividerZ=-8;
-const openings=[-40,-32,-24,-8,0,8,24,32,40];
-const divider=Array.from({length:15},(_,i)=>(i-7)*8);
-export const blocks=[[-40,-96],[-16,-88],[16,-96],[40,-80],[-40,-56],[-16,-48],[0,-64],[24,-56],[-32,-24],[-16,-32],[48,-16],[40,-24],[-40,16],[-16,8],[24,16]].concat(divider.filter(x=>!openings.includes(x)).map(x=>[x,dividerZ])).map(([x,z])=>[x,z,tileSize,tileSize]);
+const openings=[-64,-56,-48,-40,-32,-24,-8,0,8,24,32,40,48,56,64];
+const divider=Array.from({length:19},(_,i)=>(i-9)*8);
+export const blocks=[[-48,-96],[48,-80],[-16,-48],[24,-56],[-32,-24],[40,-24],[-40,16],[24,16]].concat(divider.filter(x=>!openings.includes(x)).map(x=>[x,dividerZ])).map(([x,z])=>[x,z,tileSize,tileSize]);
 export const baseZ=40;
 const courtyard=[[-8,32],[8,32],[-8,40],[8,40],[-8,48],[0,48],[8,48]];
-export const bricks=[[-24,-80],[8,-80],[32,-64],[-32,-40],[0,-32],[24,-32],[8,0],[48,0]].concat(openings.map(x=>[x,dividerZ]),courtyard);
-export const grassTiles=[[-32,-96],[0,-88],[24,-80],[-24,-64],[8,-56],[40,-48],[-40,-32],[8,-24],[32,-16],[-24,8],[0,8],[16,24]];
+export const bricks=[[-56,-64],[56,-48],[-24,-80],[8,-80],[32,-64],[-32,-40],[0,-32],[24,-32],[8,0],[48,0]].concat(openings.map(x=>[x,dividerZ]),courtyard);
+export const grassTiles=[[-56,8],[56,8],[-64,-96],[64,-72],[-32,-96],[0,-88],[24,-80],[-24,-64],[8,-56],[40,-48],[-40,-32],[8,-24],[32,-16],[-24,8],[0,8],[16,24]];
 export function inGrass(x,z){return grassTiles.some(([cx,cz])=>Math.abs(x-cx)<tileSize/2&&Math.abs(z-cz)<tileSize/2)}
 export const approaches=[
  [[-38,-78],[-31,-60],[-41,-35],[-24,-12],[-18,8],[-9,20]],
@@ -18,9 +37,9 @@ export const approaches=[
 // Four-way navigation around expanded static colliders leaves room for the tracks.
 export function makeNavigator(obstacles){
  const cell=4;
- const blocked=(x,z)=>Math.abs(x)>52||z< -128||z>48||obstacles.some(b=>Math.abs(x-b.x)<b.w/2+2&&Math.abs(z-b.z)<b.d/2+2);
+ const blocked=(x,z)=>Math.abs(x)>field.half-4||z<field.north+4||z>field.south-4||obstacles.some(b=>Math.abs(x-b.x)<b.w/2+2&&Math.abs(z-b.z)<b.d/2+2);
  const nodes=[];
- for(let z=-128;z<=48;z+=cell)for(let x=-52;x<=52;x+=cell)if(!blocked(x,z))nodes.push({x,z,edges:[]});
+ for(let z=field.north+4;z<=field.south-4;z+=cell)for(let x=4-field.half;x<=field.half-4;x+=cell)if(!blocked(x,z))nodes.push({x,z,edges:[]});
  const index=new Map(nodes.map(n=>[n.x+','+n.z,n]));
  for(const n of nodes)for(const [dx,dz] of [[4,0],[-4,0],[0,4],[0,-4],[4,4],[-4,4],[4,-4],[-4,-4]]){
   const other=index.get((n.x+dx)+','+(n.z+dz));
