@@ -1,4 +1,4 @@
-﻿import { decorateRange } from './art.js';
+import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
 import { loadBodywork } from './bodywork.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -147,6 +147,13 @@ function armorHit(model,normal,velocity){
  return face.z<0?{side:'正面',damage:1}:{side:'背面',damage:2};
 }
 let hitNotice='',noticeUntil=0;
+function destroyVehicle(model){
+ effects.wreck(model,()=>{
+  model.root.removeFromParent();
+  world.removeRigidBody(model.rigid);
+  model.rigid=null;
+ });
+}
 function projectiles(){
  for(let i=shells.length-1;i>=0;i--){
   const s=shells[i],p=s.obj.position;s.velocity.y-=3*dt;
@@ -157,18 +164,18 @@ function projectiles(){
    const handle=hit.collider.handle,owner=hit.collider.parent()?.handle,hitPlayer=owner===body.handle;
    const wall=walls.find(w=>w.alive&&w.collider.handle===handle);
    if(wall){wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true)}
-   const enemy=enemies.find(e=>e.model.rigid.handle===owner);
+   const enemy=enemies.find(e=>e.model.rigid && e.model.rigid.handle===owner);
    let destroyed=false;
    if(s.friendly&&enemy?.hp===0){hitNotice='命中残骸';noticeUntil=t+1.8}
    if(s.friendly&&enemy?.hp>0){
     const result=armorHit(enemy.model,hit.normal,s.velocity);
     enemy.hp=Math.max(0,enemy.hp-result.damage);destroyed=enemy.hp===0;
     hitNotice=result.side+(destroyed?'击毁':'命中 · 敌装甲 '+enemy.hp+'/2');noticeUntil=t+1.8;
-    if(destroyed){effects.wreck(enemy.model);if(locked===enemy)locked=null}
+    if(destroyed){destroyVehicle(enemy.model);if(locked===enemy)locked=null}
    }
    if(!s.friendly&&hitPlayer&&hp>0){
     hp=Math.max(0,hp-armorHit(player,hit.normal,s.velocity).damage);
-    if(hp===0){destroyed=true;effects.wreck(player);finish(false)}
+    if(hp===0){destroyed=true;destroyVehicle(player);finish(false)}
    }
    if(!destroyed)effects.impact(p);
   }else {p.add(delta);s.obj.quaternion.setFromUnitVectors(v(0,1,0),s.velocity.clone().normalize())}
@@ -233,6 +240,7 @@ function drive(){
  const speed=applyDrive(player,gas,turn,keys.has('Space'));
  for(const e of enemies){
   const model=e.model,active=e.hp>0&&stage===2;
+  if(!model.rigid)continue;
   if(model.root.position.x>e.x+5)e.patrolSign=-1;
   if(model.root.position.x<e.x-5)e.patrolSign=1;
   const heading=v(0,0,-1).applyQuaternion(model.root.quaternion);
@@ -242,7 +250,10 @@ function drive(){
  }
  world.step();
  syncVehicle(player);
- for(const e of enemies){syncVehicle(e.model);e.dx=e.model.rigid.linvel().x}
+ for(const e of enemies){
+  if(!e.model.rigid)continue;
+  syncVehicle(e.model);e.dx=e.model.rigid.linvel().x;
+ }
  return speed;
 }
 function approach(a,b,step){return a+T.MathUtils.clamp(Math.atan2(Math.sin(b-a),Math.cos(b-a)),-step,step)}

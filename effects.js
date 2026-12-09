@@ -76,11 +76,11 @@ export function createEffects(scene,ground){
    particles.push({obj,chip:true,velocity:new T.Vector3(Math.random()-.5,Math.random(),Math.random()-.5).multiplyScalar(8*strength),life:.95});
   }
  }
- function wreck(model){
+ function wreck(model,onExpire){
   model.root.traverse(n=>{if(n.isMesh&&!n.userData.outline)n.material=soot});
   model.gun.rotation.x=-.16;
   const p=model.root.position.clone();p.y+=.7;
-  impact(p,true);wrecks.push({p,time:0});
+  impact(p);wrecks.push({model,p,time:0,remaining:3,onExpire});
  }
  function blast(p,dir){
   wave(p,6.8,.63);
@@ -112,7 +112,16 @@ export function createEffects(scene,ground){
    fx.obj.scale.setScalar(fx.radius*(.13+.87*Math.sin(Math.min(1,u*2)*Math.PI/2)));
    fx.obj.position.y+=dt*.8;fx.obj.material.uniforms.age.value=u;
   });
-  for(const w of wrecks){
+  for(let i=wrecks.length-1;i>=0;i--){
+   const w=wrecks[i];
+   w.p.copy(w.model.root.position);w.p.y+=.7;
+   w.remaining-=dt;
+   if(w.remaining<=1e-8){
+    impact(w.p,true);
+    wrecks.splice(i,1);
+    w.onExpire();
+    continue;
+   }
    w.time-=dt;if(w.time>0)continue;w.time=.29;
    puff(w.p,new T.Vector3(.52,2.9,.18),1.85,3.4,0x36383c);
    puff(w.p,new T.Vector3(.1,1.7,.13),1.65,.66,0xff9234,true);
