@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import {chromium} from 'playwright-core';
+
+// Step the real simulation and exchange real WebSocket packets, independently
+// of how the browser throttles background WebGL tabs in CI.
+function fixture(){
+ renderer.setAnimationLoop(null);
+ window.probe={
+  step(n){for(let i=0;i<n;i++)networkTick()},
+  state(){return {joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
+   warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),snapshot:lastState}},
+  cleanWave(){
+   for(const e of enemies.filter(e=>e.hp>0)){
+    const p=e.model.root.position.clone(),dir=v(1,0,0).applyQuaternion(e.model.root.quaternion);
+    shot(p.clone().addScaledVector(dir,5),dir.negate(),true,null);
+    for(let n=0;n<4;n++)projectiles();
+   }
+  },
+  advanceTrial(){
+   for(const wall of walls.filter(w=>w.alive)){
+    shot(wall.group.position.clone().add(v(0,1.1,4)),v(0,0,-1),true,null);
+    for(let n=0;n<4;n++)projectiles();
+   }
+   buddy.rigid.setTranslation(v(0,8,-42),true);
+  },
+  exitGate(){buddy.rigid.setTranslation(v(0,8,-90),true)},
+  guestFire(on){fire=on;elevation=-.12},
+  park(){body.setTranslation(v(-26,ground(-85)+1,-85),true);body.setLinvel(v(),true)}
+ };
+}
+test('LAN crew and defense objectives',async t=>{
+ const server=await createServer({logLevel:'error',server:{host:'127.0.0.1',port:0},plugins:[{
+  name:'crew-test',transform(src,id){if(id.replaceAll('\\','/').endsWith('/main.js'))return src+'\n('+fixture.toString()+')();'}
+ }]});
+ let browser;
+ try{
+  await server.listen();browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const origin=server.resolvedUrls.local[0],errors=[];
+  async function open(url){
+   const p=await browser.newPage();p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
+   await p.goto(url);await p.waitForFunction(()=>window.probe);return p;
+  }
+  const step=(p,n)=>p.evaluate(n=>window.probe.step(n),n);
+  await t.test('mid-session join, second driver, shared waves and victory',async()=>{
+   const h=await open(origin+'?level=defense');await step(h,150);
+   await h.locator('#hostRoom').click();await h.waitForFunction(()=>document.querySelector('#invite').value);
+   const invite=new URL(await h.locator('#invite').inputValue());invite.host=new URL(origin).host;
+   const g=await open(invite.href);await h.waitForFunction(()=>window.probe.state().joined);
+   await step(h,3);await g.waitForFunction(()=>window.probe.state().snapshot?.wave===1);
+   const start=await h.evaluate(()=>window.probe.state().peerZ);
+   await g.keyboard.down('w');await g.evaluate(()=>window.probe.guestFire(true));await step(g,3);
+   await h.waitForFunction(()=>window.probe.state().input.includes('KeyW'));
+   await step(h,36);const after=await h.evaluate(()=>window.probe.state());
+   assert.ok(after.peerZ<start);assert.ok(after.warm>0);
+   await g.waitForFunction(z=>window.probe.state().peerZ<z,start);
+   await g.keyboard.up('w');await g.evaluate(()=>window.probe.guestFire(false));await step(g,3);
+   for(let w=1;w<=3;w++){
+    assert.equal(await h.evaluate(()=>window.probe.state().wave),w);
+    await h.evaluate(()=>window.probe.cleanWave());await step(h,250);
+   }
+   await g.waitForFunction(()=>window.probe.state().outcome===true);
+   assert.equal(await h.evaluate(()=>window.probe.state().outcome),true);
+   await g.close();await h.close();
+  });
+  await t.test('either crew member can cross both gates; full room rejects a third client',async()=>{
+   const h=await open(origin);await h.locator('#hostRoom').click();
+   await h.waitForFunction(()=>document.querySelector('#invite').value);
+   const invite=new URL(await h.locator('#invite').inputValue());invite.host=new URL(origin).host;
+   const g=await open(invite.href);await h.waitForFunction(()=>window.probe.state().joined);
+   const third=await open(invite.href);await third.waitForFunction(()=>document.querySelector('#roomState').textContent.includes('已满'));await third.close();
+   await step(h,3);await h.evaluate(()=>window.probe.advanceTrial());await step(h,6);
+   await g.waitForFunction(()=>window.probe.state().stage===2);
+   await h.evaluate(()=>window.probe.cleanWave());await step(h,3);
+   await h.evaluate(()=>window.probe.exitGate());await step(h,3);
+   await g.waitForFunction(()=>window.probe.state().outcome===true);
+   await g.close();await h.waitForFunction(()=>!window.probe.state().joined);
+   await h.close();
+  });
+  await t.test('unopposed AI advances and can destroy base in solo play',async()=>{
+   const h=await open(origin+'?level=defense');await h.evaluate(()=>window.probe.park());
+   for(let i=0;i<12;i++){
+    await step(h,600);if(await h.evaluate(()=>window.probe.state().done))break;
+   }
+   const state=await h.evaluate(()=>window.probe.state());
+   assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
+  });
+  assert.deepEqual(errors,[]);
+ }finally{await browser?.close();await server.close()}
+});
+
