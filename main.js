@@ -146,12 +146,13 @@ function projectiles(){
    const handle=hit.collider.handle, hitPlayer=hit.collider.parent()?.handle===body.handle;
    const wall=walls.find(w=>w.alive&&w.collider.handle===handle);
    if(wall){wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true)}
-   const enemy=enemies.find(e=>e.hp>0&&e.collider.handle===handle);
+   const enemy=enemies.find(e=>e.collider.handle===handle);
    let destroyed=false;
-   if(s.friendly&&enemy&&stage===2){
+   if(s.friendly&&enemy?.hp===0){hitNotice='命中残骸';noticeUntil=t+1.8}
+   if(s.friendly&&enemy?.hp>0){
     const result=armorHit(enemy.model,hit.normal,s.velocity);
     enemy.hp=Math.max(0,enemy.hp-result.damage);destroyed=enemy.hp===0;
-    hitNotice=result.side+(destroyed?'击毁':'命中');noticeUntil=t+1.8;
+    hitNotice=result.side+(destroyed?'击毁':'命中 · 敌装甲 '+enemy.hp+'/2');noticeUntil=t+1.8;
     if(destroyed){effects.wreck(enemy.model);if(locked===enemy)locked=null}
    }
    if(!s.friendly&&hitPlayer&&hp>0){
@@ -325,3 +326,4 @@ function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMa
 resize();addEventListener('resize',resize);
 let last=performance.now(),acc=0;
 renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){tick();acc-=dt}renderer.render(scene,camera)});
+
