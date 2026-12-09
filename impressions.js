@@ -20,11 +20,11 @@ export function createTracks(scene,height,bounds={half:32,north:-108,south:40}){
   }
   g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();return g;
  }
- // Boundaries of the slope are also tile boundaries, except the crest at -37.
+ // Sample the ramp at the same one-unit intervals as its collision strips.
  const patches=[];
  let vertexOffset=0;
  for(let x=-bounds.half;x<bounds.half;x+=4)for(let z=bounds.north;z<bounds.south;z+=4){
-  const patch=geometry(x,z,z===-40?4:1);
+  const patch=geometry(x,z,z>=-40&&z< -8?4:1);
   tiles.set(key(x,z),{offset:vertexOffset,count:patch.attributes.position.count,mesh:null});
   vertexOffset+=patch.attributes.position.count;patches.push(patch);
  }

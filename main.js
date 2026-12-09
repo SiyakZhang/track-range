@@ -49,12 +49,21 @@ scene.add(new T.HemisphereLight(0xf2f5ff,0xa38181,1.7));
 const sun=new T.DirectionalLight(0xffe6b8,2.5);
 sun.position.set(-28,55,18);sun.castShadow=true;scene.add(sun,sun.target);
 Object.assign(sun.shadow.camera,{left:-45,right:45,top:45,bottom:-45,far:150});sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.035;
-const ground=(z)=>Math.min(7,Math.max(0,(-z-12)*.28));
+// Six-unit vertical curves connect the level road to the constant grade.
+function ground(z){
+ const run=-z-9;
+ if(run<=0)return 0;
+ if(run<6)return .28*run*run/12;
+ if(run<=25)return .28*(run-3);
+ if(run<31)return 7-.28*(31-run)**2/12;
+ return 7;
+}
 const bounds=defense?field:{half:32,north:-108,south:40};
 const edge=bounds.half-1;
 const verts=[],indices=[];
-for(const z of [bounds.south,-12,-37,bounds.north])verts.push(-edge,ground(z),z,edge,ground(z),z);
-for(let i=0;i<6;i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
+const rows=[bounds.south,...Array.from({length:32},(_,i)=>-9-i),bounds.north];
+for(const z of rows)verts.push(-edge,ground(z),z,edge,ground(z),z);
+for(let i=0;i<2*(rows.length-1);i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
 
 // The visual terrain is built by createTracks, using the same height profile.
 const terrainCollider=world.createCollider(R.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(indices)));
@@ -67,7 +76,7 @@ for(let i=0;i<95;i++){
  rock.scale.set(3+random()*10,4+random()*19,4+random()*9);rock.rotation.y=random()*6;
 }
 for(let z=30;z>-98;z-=5)for(const x of [-9,9]){
- const tile=box(x,ground(z)+.04,z,.22,.06,2,0xf5cd81);if(z< -12&&z> -37)tile.rotation.x=Math.atan(.28);
+ const tile=box(x,ground(z)+.04,z,.22,.06,2,0xf5cd81);tile.rotation.x=Math.atan((ground(z-1)-ground(z+1))/2);
 }
 if(!defense)decorateRange({box,solid,ground});
 if(defense){
@@ -321,7 +330,7 @@ function applyDrive(model,gas,turn,brake){
   const sign=s?1:-1;
   const groundSpeed=speed+sign*v().copy(rigid.angvel()).dot(up)*1.36;
   const powered=Math.abs(gas)+Math.abs(turn)>.01;
-  const target=brake||reversing?0:powered?model.throttle*limit-sign*model.steering*2.5:groundSpeed;
+  const target=brake?0:powered?model.throttle*limit-sign*model.steering*2.5:groundSpeed;
   model.belts[s]=T.MathUtils.damp(model.belts[s],target,brake||reversing?5:2.3,dt);
   model.touches[s]=false;
   for(const [i,z] of wheelStations.entries()){
@@ -343,7 +352,7 @@ function applyDrive(model,gas,turn,brake){
    // A held brake can carry a static load on a slope, up to the contact grip.
    const support=brake?load/normalGravity:0;
    const grip=.83-Math.max(0,depth)*1.2;
-   const traction=brake||reversing?-along*1.55:powered?
+   const traction=brake?-along*1.55:powered?
     T.MathUtils.clamp((model.belts[s]-along)*1.18,-4.8,4.8):-along*.17;
    const force=forward.clone().multiplyScalar(traction-support*gravity.dot(forward))
     .addScaledVector(side,-vel.dot(side)*2.4-support*gravity.dot(side)).clampLength(0,load*grip);
@@ -366,8 +375,9 @@ function drive(){
  const gas=Number(keys.has('KeyW'))-Number(keys.has('KeyS')),turn=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
  const speed=player.rigid?applyDrive(player,hp?gas:0,hp?turn:0,!hp||keys.has('Space')):0;
  if(buddy?.rigid){
-  const k=peerHp&&joined&&t-lastInput<.6?peerInput.keys:[];
-  applyDrive(buddy,+k.includes('KeyW')-k.includes('KeyS'),+k.includes('KeyD')-k.includes('KeyA'),!k.length||k.includes('Space'));
+  const hasDriver=peerHp>0&&joined&&t-lastInput<.6;
+  const k=hasDriver?peerInput.keys:[];
+  applyDrive(buddy,+k.includes('KeyW')-k.includes('KeyS'),+k.includes('KeyD')-k.includes('KeyA'),!hasDriver||k.includes('Space'));
  }
  for(const e of [...enemies,...allies]){
   if(!e.model.rigid)continue;

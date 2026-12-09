@@ -64,6 +64,21 @@ function fixture(){
    }
    return {outcome,shots,firstShot,elapsed:t,wave,state:window.probe.state()};
   },
+  climb(rolling){
+   const z=rolling?-25:-6;
+   body.setTranslation(v(0,ground(z)+.88,z),true);
+   keys.add('Space');for(let i=0;i<90;i++)tick();
+   if(rolling)body.setLinvel(v(0,-.28,1),true);
+   keys.clear();keys.add('KeyW');
+   let airborne=0,maxAirborne=0,middleSpeed=0,pitch=0,rollback=0;
+   for(let n=0;n<720&&player.root.position.z>-48;n++){
+    tick();const p=player.root.position;
+    rollback=Math.max(rollback,p.z-z);
+    if(p.z<-23&&p.z>-26){middleSpeed=-body.linvel().z;pitch=Math.asin(v(0,0,-1).applyQuaternion(player.root.quaternion).y)}
+    airborne=player.touches.some(Boolean)?0:airborne+1;maxAirborne=Math.max(maxAirborne,airborne);
+   }
+   return {end:player.root.position.z,rollback,middleSpeed,pitch,maxAirborne};
+  },
   slopeStop(){
    body.setTranslation(v(0,ground(-25)+.88,-25),true);keys.add('Space');
    for(let i=0;i<120;i++)tick();
@@ -165,6 +180,11 @@ test('LAN crew and defense objectives',async t=>{
    const play=await h.evaluate(()=>window.probe.defendFromGate());
    assert.equal(play.outcome,true,JSON.stringify(play));assert.equal(play.wave,3);assert.ok(play.shots>=4);
    assert.ok(play.firstShot<35);assert.ok(play.elapsed<240);await h.close();
+  });
+  for(const rolling of [false,true])await t.test(rolling?'recover from rollback and climb':'drive through toe and crest',async()=>{
+   const h=await open(origin+'?level=trial');const run=await h.evaluate(r=>window.probe.climb(r),rolling);
+   assert.ok(run.end<=-48&&run.rollback<1&&run.maxAirborne<6,JSON.stringify(run));
+   assert.ok(run.pitch>.12&&run.pitch<.4);await h.close();
   });
   await t.test('brake holds on the training slope',async()=>{
    const h=await open(origin+'?level=trial');
