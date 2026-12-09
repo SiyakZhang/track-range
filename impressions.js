@@ -1,36 +1,91 @@
-﻿import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as T from 'three';
 
-// Recycle a fixed number of tread impressions across the course.
+// Tiles remain two triangles until a track touches them. Each edited tile keeps
+// a shared world-space sampling grid so impressions also meet across its edges.
 export function createTracks(scene,height){
- const capacity=4800, stamp=new T.Object3D();
- const material=new T.MeshBasicMaterial({color:0x976f49,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
- const mesh=new T.InstancedMesh(new T.PlaneGeometry(.53,.14),material,capacity);
- mesh.count=0;mesh.frustumCulled=false;scene.add(mesh);
- const previous=new WeakMap();let cursor=0;
+ const tileSize=4, cells=40, step=tileSize/cells;
+ const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.97});
+ const base=new T.Color(0xbf9264);
+ const tiles=new Map();
+ const key=(x,z)=>x+','+z;
+ function geometry(x,z,n){
+  const g=new T.PlaneGeometry(tileSize,tileSize,n,n);
+  g.rotateX(-Math.PI/2);
+  const pos=g.attributes.position,colors=new Float32Array(pos.count*3);
+  for(let i=0;i<pos.count;i++){
+   const wz=z+pos.getZ(i)+2;
+   pos.setXYZ(i,x+pos.getX(i)+2,height(wz),wz);
+   base.toArray(colors,i*3);
+  }
+  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();return g;
+ }
+ // Boundaries of the slope are also tile boundaries, except the crest at -37.
+ const patches=[];
+ let vertexOffset=0;
+ for(let x=-32;x<32;x+=4)for(let z=-108;z<40;z+=4){
+  const patch=geometry(x,z,z===-40?4:1);
+  tiles.set(key(x,z),{offset:vertexOffset,count:patch.attributes.position.count,mesh:null});
+  vertexOffset+=patch.attributes.position.count;patches.push(patch);
+ }
+ const coarse=new T.Mesh(mergeGeometries(patches),material);
+ coarse.receiveShadow=true;scene.add(coarse);
+ for(const patch of patches)patch.dispose();
+ function stamp(px,pz,ax,az){
+  const radius=.46;
+  for(let tx=Math.floor((px-radius)/4)*4;tx<=px+radius;tx+=4){
+   for(let tz=Math.floor((pz-radius)/4)*4;tz<=pz+radius;tz+=4){
+    const tile=tiles.get(key(tx,tz));if(!tile)continue;
+    if(!tile.mesh){
+     tile.mesh=new T.Mesh(geometry(tx,tz,cells),material);
+     tile.mesh.receiveShadow=true;scene.add(tile.mesh);
+     const positions=coarse.geometry.attributes.position;
+     for(let k=tile.offset;k<tile.offset+tile.count;k++)positions.setXYZ(k,tx,-3,tz);
+     positions.needsUpdate=true;
+    }
+    const {position,color,normal}=tile.mesh.geometry.attributes;
+    const loX=Math.max(0,Math.floor((px-radius-tx)/step)),hiX=Math.min(cells,Math.ceil((px+radius-tx)/step));
+    const loZ=Math.max(0,Math.floor((pz-radius-tz)/step)),hiZ=Math.min(cells,Math.ceil((pz+radius-tz)/step));
+    const idx=(i,j)=>j*(cells+1)+i;
+    for(let j=loZ;j<=hiZ;j++)for(let i=loX;i<=hiX;i++){
+     const k=idx(i,j),dx=position.getX(k)-px,dz=position.getZ(k)-pz;
+     const across=Math.abs(dx*ax+dz*az),along=Math.abs(-dx*az+dz*ax);
+     if(across>.39||along>.19)continue;
+     const taper=1-T.MathUtils.smoothstep(along,.10,.19);
+     const center=1-T.MathUtils.smoothstep(across,.22,.34);
+     const ridge=Math.max(0,1-Math.abs(across-.337)/.055);
+     const tread=1-T.MathUtils.smoothstep(Math.abs(along-.065),.015,.07);
+     const change=taper*(.038*ridge-center*(.067+.035*tread));
+     const original=height(position.getZ(k)),old=position.getY(k)-original;
+     const depth=change<0?Math.min(old,change):old<-.001?old:Math.max(old,change);
+     position.setY(k,original+depth);
+     const shade=1+Math.min(0,depth)*2.8;
+     color.setXYZ(k,base.r*shade,base.g*shade,base.b*shade);
+    }
+    for(let j=Math.max(0,loZ-1);j<=Math.min(cells,hiZ+1);j++)for(let i=Math.max(0,loX-1);i<=Math.min(cells,hiX+1);i++){
+     const l=Math.max(0,i-1),r=Math.min(cells,i+1),b=Math.max(0,j-1),f=Math.min(cells,j+1);
+     const nx=(position.getY(idx(l,j))-position.getY(idx(r,j)))/((r-l)*step);
+     const nz=(position.getY(idx(i,b))-position.getY(idx(i,f)))/((f-b)*step);
+     const len=Math.hypot(nx,1,nz);normal.setXYZ(idx(i,j),nx/len,1/len,nz/len);
+    }
+    position.needsUpdate=color.needsUpdate=normal.needsUpdate=true;
+   }
+  }
+ }
+ const previous=new WeakMap();
  return function print(model,grounded){
-  let ends=previous.get(model);
-  if(!ends){ends=[null,null];previous.set(model,ends)}
-  model.root.updateWorldMatrix(true,false);
+  let ends=previous.get(model);if(!ends){ends=[null,null];previous.set(model,ends)}
+  const axle=new T.Vector3(1,0,0).applyQuaternion(model.root.quaternion);
+  const length=Math.hypot(axle.x,axle.z)||1;
   for(let s=0;s<2;s++){
    if(!grounded[s]){ends[s]=null;continue}
-   const pos=model.root.localToWorld(new T.Vector3(s?1.36:-1.36,0,.85));
-   if(!ends[s]){ends[s]=pos;continue}
-   const delta=pos.clone().sub(ends[s]);delta.y=0;
-   const length=delta.length();if(length>4){ends[s]=pos;continue}
-   if(length<.23)continue;
-   delta.normalize();
-   for(let distance=.23;distance<=length;distance+=.23){
-    const p=ends[s].addScaledVector(delta,.23);
-    stamp.position.set(p.x,height(p.z)+.014,p.z);
-    const slope=(height(p.z+.05)-height(p.z-.05))/.1;
-    const normal=new T.Vector3(0,1,-slope).normalize();
-    const axle=new T.Vector3(1,0,0).transformDirection(model.root.matrixWorld);
-    axle.addScaledVector(normal,-axle.dot(normal)).normalize();
-    stamp.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(axle,normal.clone().cross(axle),normal));
-    stamp.updateMatrix();mesh.setMatrixAt(cursor,stamp.matrix);
-    cursor=(cursor+1)%capacity;mesh.count=Math.min(capacity,mesh.count+1);
+   const p=model.root.localToWorld(new T.Vector3(s?1.36:-1.36,0,.85));
+   if(!ends[s]||p.distanceTo(ends[s])>4){ends[s]=p;continue}
+   const delta=p.clone().sub(ends[s]);const distance=delta.length();delta.normalize();
+   for(let d=.21;d<=distance;d+=.21){
+    ends[s].addScaledVector(delta,.21);
+    stamp(ends[s].x,ends[s].z,axle.x/length,axle.z/length);
    }
-   mesh.instanceMatrix.needsUpdate=true;
   }
  };
 }

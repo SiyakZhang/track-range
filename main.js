@@ -1,4 +1,6 @@
-﻿import { buildTank, animateTracks, wheelStations } from './vehicle.js';
+﻿import { loadBodywork } from './bodywork.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildTank, animateTracks, wheelStations } from './vehicle.js';
 import { createTracks } from './impressions.js';
 import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
@@ -42,8 +44,8 @@ const ground=(z)=>Math.min(7,Math.max(0,(-z-12)*.28));
 const verts=[],indices=[];
 for(const z of [40,-12,-37,-105])verts.push(-31,ground(z),z,31,ground(z),z);
 for(let i=0;i<6;i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
-const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));geo.setIndex(indices);geo.computeVertexNormals();
-mesh(geo,0xbf9264,0,0,0);
+
+// The visual terrain is built by createTracks, using the same height profile.
 world.createCollider(R.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(indices)));
 for(const x of [-31,31])solid(x,5,-32,1,20,146,0x96694b);
 for(const z of [-105,40])solid(0,5,z,63,18,1,0xa77b55);
@@ -70,7 +72,18 @@ for(const x of [-6,0,6]){
  walls.push({group,collider,alive:true});
 }
 const printTracks=createTracks(scene,ground);
-const tank=color=>buildTank(scene,color);
+const environment=new RoomEnvironment();
+const generator=new T.PMREMGenerator(renderer);
+scene.environment=generator.fromScene(environment,.05).texture;
+scene.environmentIntensity=.43;
+environment.dispose();generator.dispose();
+const installBody=await loadBodywork();
+function tank(color){
+ const model=buildTank(scene,color);
+ installBody(model);
+ animateTracks(model,0,0,dt);
+ return model;
+}
 const tracks=(model,left,right)=>animateTracks(model,left,right,dt);
 const player=tank(0x817c57);
 const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0,1.2,20).setAngularDamping(.9).setLinearDamping(.12));
@@ -177,7 +190,7 @@ function aim(){
  const az=Math.atan2(-local.x,-local.z),el=Math.asin(local.y);
  player.turret.rotation.y=approach(player.turret.rotation.y,az,+$('yaw').value*rad*dt);
  player.gun.rotation.x=approach(player.gun.rotation.x,T.MathUtils.clamp(el,-.32,.64),+$('pitch').value*rad*dt);
- const muzzle=player.gun.localToWorld(v(0,0,-2.85)),bore=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
+ const muzzle=player.gun.localToWorld(v(0,0,-2.72)),bore=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
  if(fire&&cooldown<=0){shot(muzzle,bore.clone(),true);cooldown=.65}
  if(stage===0){
   const preview=muzzle.clone(),velocity=bore.clone().multiplyScalar(43);
@@ -206,7 +219,7 @@ function ai(){
   const diff=player.root.position.clone().sub(root.position);
   e.model.turret.rotation.y=approach(e.model.turret.rotation.y,Math.atan2(-diff.x,-diff.z)-root.rotation.y,dt*1.4);
   if((e.cooldown-=dt)<=0&&diff.length()<47){
-   const start=e.model.gun.localToWorld(v(0,0,-2.9)),dir=player.root.position.clone().sub(start);
+   const start=e.model.gun.localToWorld(v(0,0,-2.72)),dir=player.root.position.clone().sub(start);
    dir.y+=1.5*(dir.length()/19)**2;shot(start,dir.normalize(),false);e.cooldown=3.8+i*.6;
   }
  }
@@ -251,5 +264,7 @@ function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMa
 resize();addEventListener('resize',resize);
 let last=performance.now(),acc=0;
 renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){tick();acc-=dt}renderer.render(scene,camera)});
+
+
 
 
