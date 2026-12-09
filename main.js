@@ -1,0 +1,244 @@
+﻿import * as T from 'three';
+import R from '@dimforge/rapier3d-compat';
+await R.init();
+const $ = id => document.getElementById(id);
+const world = new R.World({x:0,y:-16,z:0});
+const dt = 1/60;
+world.timestep = dt;
+const scene = new T.Scene();
+scene.background = new T.Color(0xe8cfa9);
+scene.fog = new T.FogExp2(0xe8cfa9,.008);
+const camera = new T.PerspectiveCamera(59,1,.1,340);
+const renderer = new T.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=T.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const v=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
+const materials=new Map();
+function mat(color){
+ if(!materials.has(color))materials.set(color,new T.MeshStandardMaterial({color,roughness:.9,flatShading:true}));
+ return materials.get(color);
+}
+const cube=new T.BoxGeometry(1,1,1);
+function mesh(geometry,color,x,y,z,parent=scene){
+ const o=new T.Mesh(geometry,mat(color)); o.position.set(x,y,z);parent.add(o);o.castShadow=true;o.receiveShadow=true;return o;
+}
+function box(x,y,z,w,h,d,color,parent){
+ const o=mesh(cube,color,x,y,z,parent);o.scale.set(w,h,d);return o;
+}
+function solid(x,y,z,w,h,d,color){
+ const o=box(x,y,z,w,h,d,color);
+ o.userData.collider=world.createCollider(R.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,y,z));
+ return o;
+}
+scene.add(new T.HemisphereLight(0xffecd1,0xa09276,2.1));
+const sun=new T.DirectionalLight(0xffe6b8,2.5);
+sun.position.set(-28,55,18);sun.castShadow=true;scene.add(sun,sun.target);
+Object.assign(sun.shadow.camera,{left:-45,right:45,top:45,bottom:-45,far:150});sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.035;
+const ground=(z)=>Math.min(7,Math.max(0,(-z-12)*.28));
+const verts=[],indices=[];
+for(const z of [40,-12,-37,-105])verts.push(-31,ground(z),z,31,ground(z),z);
+for(let i=0;i<6;i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
+const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));geo.setIndex(indices);geo.computeVertexNormals();
+mesh(geo,0xbf9264,0,0,0);
+world.createCollider(R.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(indices)));
+for(const x of [-31,31])solid(x,5,-32,1,20,146,0x96694b);
+for(const z of [-105,40])solid(0,5,z,63,18,1,0xa77b55);
+let seed=122;function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+for(let i=0;i<95;i++){
+ const x=(34+random()*55)*(i%2?1:-1), z=35-random()*180;
+ const rock=mesh(new T.DodecahedronGeometry(1),i%3?0xad795c:0x92664e,x,1+ground(z),z);
+ rock.scale.set(3+random()*10,4+random()*19,4+random()*9);rock.rotation.y=random()*6;
+}
+for(let z=30;z>-98;z-=5)for(const x of [-9,9]){
+ const tile=box(x,ground(z)+.04,z,.22,.06,2,0xf5cd81);if(z< -12&&z> -37)tile.rotation.x=Math.atan(.28);
+}
+function gate(z,color){
+ const y=ground(z);for(const x of [-8,8]){box(x,y+3,z,.52,6,.52,color);box(x,y+.5,z,1.4,1,1.4,0x454a43)}
+ box(0,y+6,z,16.5,.5,.5,color);
+}
+gate(-40,0xe8ac4b);gate(-88,0x6ec4a2);
+const walls=[];
+for(const x of [-6,0,6]){
+ const group=new T.Group();scene.add(group);
+ for(let row=0;row<4;row++)for(let col=0;col<4;col++)box((col-1.5)*1.04+(row%2)*.18,row*.6+.3,0,1,.56,.85,[0x985642,0xb56c4e,0xa36049][(row+col)%3],group);
+ group.position.set(x,0,-4);
+ const collider=world.createCollider(R.ColliderDesc.cuboid(2.2,1.2,.44).setTranslation(x,1.2,-4));
+ walls.push({group,collider,alive:true});
+}
+function tank(color){
+ const root=new T.Group();scene.add(root);
+ box(0,0,0,2.8,.85,4.4,color,root);
+ const wheels=[],pads=[];
+ for(const side of [-1,1]){
+  box(side*1.38,-.28,0,.58,.65,4.5,0x393e39,root);
+  for(let i=0;i<6;i++){
+   const wheel=mesh(new T.CylinderGeometry(.39,.39,.64,12),0x626455,side*1.39,-.31,-1.8+i*.72,root);
+   wheel.rotation.z=Math.PI/2;
+   box(0,side*-.33,0,.13,.04,.54,0x999780,wheel);wheels.push(wheel);
+  }
+  for(let i=0;i<24;i++)pads.push(box(side*1.4,0,0,.73,.14,.24,0x42453c,root));
+ }
+ const turret=new T.Group();turret.position.y=.65;root.add(turret);
+ mesh(new T.CylinderGeometry(.91,1.25,.77,8),color,0,.05,0,turret);
+ box(-.32,.5,.17,.75,.15,.85,0x444f42,turret);
+ const gun=new T.Group();gun.position.set(0,.14,-.7);turret.add(gun);
+ box(0,0,-1.35,.23,.24,2.7,0x50574b,gun);box(0,0,-2.56,.34,.36,.48,color,gun);
+ return {root,turret,gun,wheels,pads,phase:[0,0]};
+}
+function tracks(model,left,right){
+ for(let s=0;s<2;s++){
+  const distance=[left,right][s]*dt;model.phase[s]+=distance;
+  for(let i=0;i<6;i++)model.wheels[s*6+i].rotateY(-distance/.39);
+  for(let i=0;i<24;i++){
+   const a=(i/24+model.phase[s]/10)*Math.PI*2,p=model.pads[s*24+i];
+   p.position.z=2.17*Math.max(-1,Math.min(1,1.35*Math.sin(a)));
+   p.position.y=-.28+.43*Math.cos(a);p.rotation.x=Math.atan2(.43*Math.sin(a),2.17*Math.cos(a));
+  }
+ }
+}
+const player=tank(0x6b7754);
+const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0,1.2,20).setAngularDamping(.9).setLinearDamping(.12));
+world.createCollider(R.ColliderDesc.cuboid(1.4,.4,2.13).setMass(10).setFriction(.35),body);
+const enemies=[-7,7].map((x,i)=>{
+ const model=tank(0xa1533f);const z=-62-i*10;
+ model.root.position.set(x,ground(z)+.83,z);
+ const collider=world.createCollider(R.ColliderDesc.cuboid(1.65,1.05,2.3).setTranslation(x,ground(z)+1,z));
+ return {model,collider,x,z,hp:2,cooldown:2+i,dx:0};
+});
+const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=5,cooldown=0,t=0,locked=null,done=false,fire=false;
+const shells=[],debris=[];
+const shellGeo=new T.SphereGeometry(.15,8,6);
+function shot(pos,dir,friendly){
+ const obj=mesh(shellGeo,friendly?0xffec89:0xff743e,...pos.toArray());
+ obj.scale.set(1.3,1.3,2.6);obj.quaternion.setFromUnitVectors(v(0,0,1),dir);
+ shells.push({obj,velocity:dir.multiplyScalar(friendly?43:19),friendly,life:5});
+}
+function burst(pos){
+ for(let i=0;i<12;i++){
+  const obj=box(pos.x,pos.y,pos.z,.24,.2,.27,0xaf6a45);
+  debris.push({obj,vel:v(random()-.5,random(),random()-.5).multiplyScalar(9),life:.7});
+ }
+}
+function finish(win){
+ done=true;fire=false;document.exitPointerLock?.();const d=document.querySelector('dialog');
+ d.querySelector('h2').textContent=win?'试炼完成':'车辆失去行动能力';
+ d.querySelector('p').textContent=win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';d.showModal();
+}
+function projectiles(){
+ for(let i=shells.length-1;i>=0;i--){
+  const s=shells[i],p=s.obj.position;s.velocity.y-=3*dt;
+  const delta=s.velocity.clone().multiplyScalar(dt);
+  const hit=world.castRay(new R.Ray(p,delta.clone().normalize()),delta.length(),true,undefined,undefined,undefined,s.friendly?body:undefined,c=>s.friendly||!enemies.some(e=>e.collider.handle===c.handle));
+  if(hit){
+   p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);burst(p);
+   const handle=hit.collider.handle, hitPlayer=hit.collider.parent()?.handle===body.handle;
+   const wall=walls.find(w=>w.alive&&w.collider.handle===handle);
+   if(wall){wall.alive=false;scene.remove(wall.group);world.removeCollider(wall.collider,true)}
+   const enemy=enemies.find(e=>e.hp>0&&e.collider.handle===handle);
+   if(enemy&&stage===2&&--enemy.hp===0){scene.remove(enemy.model.root);world.removeCollider(enemy.collider,true);if(locked===enemy)locked=null}
+   if(!s.friendly&&hitPlayer&&--hp<=0)finish(false);
+  }else p.add(delta);
+  if(hit||(s.life-=dt)<0){scene.remove(s.obj);shells.splice(i,1)}
+ }
+ for(let i=debris.length-1;i>=0;i--){const d=debris[i];d.vel.y-=16*dt;d.obj.position.addScaledVector(d.vel,dt);if((d.life-=dt)<0){scene.remove(d.obj);debris.splice(i,1)}}
+}
+const rad=Math.PI/180;
+function drive(){
+ const pos=body.translation(),rot=new T.Quaternion().copy(body.rotation());
+ const up=v(0,1,0).applyQuaternion(rot),forward=v(0,0,-1).applyQuaternion(rot),side=v(1,0,0).applyQuaternion(rot);
+ const gas=Number(keys.has('KeyW'))-Number(keys.has('KeyS')),turn=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
+ const speed=v().copy(body.linvel()).dot(forward);
+ for(const sign of [-1,1])for(const z of [-1.55,0,1.55]){
+  const point=v(sign*1.24,0,z).applyQuaternion(rot).add(pos),rayDir=up.clone().negate();
+  const hit=world.castRay(new R.Ray(point,rayDir),1.18,true,undefined,undefined,undefined,body);
+  if(!hit)continue;
+  const vel=v().copy(body.velocityAtPoint(point)),spring=T.MathUtils.clamp((1.08-hit.timeOfImpact)*115-vel.dot(up)*12,0,78);
+  const brake=keys.has('Space'),desired=brake?0:gas*(gas<0?6:12)-sign*turn*4.4;
+  const traction=T.MathUtils.clamp((desired-vel.dot(forward))*(brake?8:gas||turn?3:.65),-16,16);
+  const impulse=up.clone().multiplyScalar(spring).addScaledVector(forward,traction).addScaledVector(side,T.MathUtils.clamp(-vel.dot(side)*8,-18,18)).multiplyScalar(dt);
+  body.applyImpulseAtPoint(impulse,point,true);
+ }
+ world.step();player.root.position.copy(body.translation());player.root.quaternion.copy(body.rotation());
+ const twist=v().copy(body.angvel()).dot(up);
+ tracks(player,speed+twist*1.24,speed-twist*1.24);
+ return speed;
+}
+function approach(a,b,step){return a+T.MathUtils.clamp(Math.atan2(Math.sin(b-a),Math.cos(b-a)),-step,step)}
+let leadPoint=null;
+function aim(){
+ const p=player.root.position;
+ const dir=v(-Math.sin(heading)*Math.cos(elevation),Math.sin(elevation),-Math.cos(heading)*Math.cos(elevation));
+ camera.position.copy(p).add(v(Math.sin(heading)*8,4.2,Math.cos(heading)*8));
+ camera.lookAt(camera.position.clone().add(dir));camera.updateMatrixWorld();
+ const hit=world.castRay(new R.Ray(camera.position,dir),145,true,undefined,undefined,undefined,body);
+ const aimPoint=camera.position.clone().addScaledVector(dir,hit?.timeOfImpact??110);
+ const origin=player.gun.getWorldPosition(v());
+ leadPoint=null;
+ if(locked){const target=locked.model.root.position.clone();target.y+=.4;const flight=origin.distanceTo(target)/43;leadPoint=target.add(v(locked.dx*flight,1.5*flight*flight,0))}
+ const local=aimPoint.sub(origin).applyQuaternion(player.root.quaternion.clone().invert()).normalize();
+ const az=Math.atan2(-local.x,-local.z),el=Math.asin(local.y);
+ player.turret.rotation.y=approach(player.turret.rotation.y,az,+$('yaw').value*rad*dt);
+ player.gun.rotation.x=approach(player.gun.rotation.x,T.MathUtils.clamp(el,-.32,.64),+$('pitch').value*rad*dt);
+ const muzzle=player.gun.localToWorld(v(0,0,-2.85)),bore=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
+ if(fire&&cooldown<=0){shot(muzzle,bore.clone(),true);cooldown=.65}
+ place('bore',muzzle.addScaledVector(bore,Math.max(6,hit?.timeOfImpact??60)));
+ if(leadPoint)place('lead',leadPoint);else $('lead').hidden=true;
+}
+function place(id,point){const p=point.clone().project(camera),el=$(id);el.hidden=p.z>1||p.z< -1;el.style.left=(p.x+1)*50+'%';el.style.top=(1-p.y)*50+'%'}
+function ai(){
+ for(const [i,e] of enemies.entries()){
+  if(e.hp<=0)continue;
+  const x=e.x+Math.sin(t*.46+i)*5;e.dx=Math.cos(t*.46+i)*2.3;
+  const root=e.model.root;root.position.x=x;e.collider.setTranslation(v(x,root.position.y+.17,e.z));
+  root.rotation.y=e.dx>0?-Math.PI/2:Math.PI/2;tracks(e.model,Math.abs(e.dx),Math.abs(e.dx));
+  const diff=player.root.position.clone().sub(root.position);
+  e.model.turret.rotation.y=approach(e.model.turret.rotation.y,Math.atan2(-diff.x,-diff.z)-root.rotation.y,dt*1.4);
+  if((e.cooldown-=dt)<=0&&diff.length()<47){
+   const start=e.model.gun.localToWorld(v(0,0,-2.9)),dir=player.root.position.clone().sub(start);
+   dir.y+=1.5*(dir.length()/19)**2;shot(start,dir.normalize(),false);e.cooldown=3.8+i*.6;
+  }
+ }
+}
+const tasks=['击碎前方三面砖墙','沿坡道穿过琥珀色山口','击破两辆巡逻守卫','穿过绿色撤离门'];
+let previousYaw=0,previousPitch=0;
+function tick(){
+ if(done)return;t+=dt;cooldown-=dt;
+ const speed=drive(),p=player.root.position;
+ const forward=v(0,0,-1).applyQuaternion(player.root.quaternion),yaw=Math.atan2(-forward.x,-forward.z);
+ if(!$('stab').checked)heading+=Math.atan2(Math.sin(yaw-previousYaw),Math.cos(yaw-previousYaw));
+ const hullPitch=Math.asin(T.MathUtils.clamp(forward.y,-1,1));
+ if(!$( 'stab' ).checked)elevation=T.MathUtils.clamp(elevation+hullPitch-previousPitch,-.7,.48);
+ previousPitch=hullPitch;previousYaw=yaw;aim();if(stage===2)ai();projectiles();if(done)return;
+ if(stage===0&&walls.every(w=>!w.alive))stage=1;
+ if(stage===1&&p.z<=-40&&Math.abs(p.x)<8)stage=2;
+ if(stage===2&&enemies.every(e=>e.hp<=0))stage=3;
+ if(stage===3&&p.z<=-88&&Math.abs(p.x)<8)finish(true);
+ if(p.y< -5)finish(false);
+ $('mission').textContent=(stage+1)+' / 4　'+tasks[stage];
+ $('status').textContent='装甲　'+hp+' / 5　｜　'+(cooldown>0?'装填中':'就绪');
+ $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　'+(stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
+ sun.position.set(p.x-28,p.y+55,p.z+18);sun.target.position.copy(p);
+}
+const canvas=renderer.domElement;
+canvas.addEventListener('mousedown',e=>{if(done||e.button!==0)return;if(document.pointerLockElement!==canvas){canvas.requestPointerLock()?.catch(()=>{});return}fire=true});
+addEventListener('mouseup',()=>fire=false);
+document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==canvas){fire=false;keys.clear()}});
+addEventListener('blur',()=>{keys.clear();fire=false});
+addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){heading-=e.movementX*.0024;elevation=T.MathUtils.clamp(elevation-e.movementY*.002,-.7,.48)}});
+addEventListener('keydown',e=>{
+ if(e.target instanceof HTMLInputElement)return;
+ if(e.code==='Space')e.preventDefault();keys.add(e.code);
+ if(e.repeat)return;
+ if(e.code==='KeyR')location.reload();
+ if(e.code==='KeyQ'&&stage===2){locked=locked?null:enemies.filter(a=>a.hp>0).sort((a,b)=>a.model.root.position.distanceTo(camera.position)-b.model.root.position.distanceTo(camera.position))[0]}
+});
+addEventListener('keyup',e=>keys.delete(e.code));
+document.querySelector('dialog button').onclick=()=>location.reload();
+for(const input of document.querySelectorAll('input[type=range]'))input.oninput=()=>input.nextElementSibling.value=input.value;
+function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
+resize();addEventListener('resize',resize);
+let last=performance.now(),acc=0;
+renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){tick();acc-=dt}renderer.render(scene,camera)});
+
