@@ -12,7 +12,7 @@
    layer.fillRect(px(x),pz(z),4*scale+.4,4*scale+.4);
   }
  }
- return function draw({grass,walls,friends,foes,local,base,reports=[],infantry=[],large=false}){
+ return function draw({grass,walls,friends,foes,local,base,objectives=[],reports=[],infantry=[],large=false}){
   ctx.clearRect(0,0,w,h);if(relief)ctx.drawImage(relief,0,0);
   ctx.strokeStyle='#89b7ad32';ctx.lineWidth=1;
   for(let x=-bounds.half;x<bounds.half;x+=12){ctx.beginPath();ctx.moveTo(px(x),6);ctx.lineTo(px(x),h-6);ctx.stroke()}
@@ -34,6 +34,11 @@
     ctx.strokeStyle='#ef8b65';ctx.stroke();ctx.fillStyle='#ffd19c';ctx.fillText('?',px(x),pz(z));
    }
    for(const p of infantry){ctx.fillStyle=p.friendly?'#9de1a6':'#ff936e';ctx.fillRect(px(p.x)-2,pz(p.z)-2,4,4)}
+  }
+  for(const g of objectives){
+   const x=px(g.x),z=pz(g.z);ctx.strokeStyle='#ffcf61';ctx.lineWidth=2;
+   ctx.beginPath();ctx.arc(x,z,large?8:4,0,Math.PI*2);ctx.stroke();
+   if(large){ctx.fillStyle='#ffe6a3';ctx.fillText(g.label,x,z)}
   }
   if(base){
    const x=px(base.position.x),z=pz(base.position.z);

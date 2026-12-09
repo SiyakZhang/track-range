@@ -1,5 +1,8 @@
+import {operations} from './operations.js';
 ﻿const query=new URLSearchParams(location.search);
-export const defense=query.get('level')==='defense';
+export const level=query.get('level');
+export const operation=Object.hasOwn(operations,level)?operations[level]:null;
+export const defense=level==='defense'||!!operation;
 export const visiting=query.has('join');
 export function roomLink(onJoin,onLeave,onInput,onState){
  const panel=document.getElementById('roomState'),button=document.getElementById('hostRoom');

@@ -28,7 +28,7 @@ export const baseZ=40;
 const courtyard=[[-8,32],[8,32],[-8,40],[8,40],[-8,48],[0,48],[8,48]];
 export const bricks=[[-56,-64],[56,-48],[-24,-80],[8,-80],[32,-64],[-32,-40],[0,-32],[24,-32],[8,0],[48,0]].concat(openings.map(x=>[x,dividerZ]),courtyard);
 export const grassTiles=[[-56,8],[56,8],[-64,-96],[64,-72],[-32,-96],[0,-88],[24,-80],[-24,-64],[8,-56],[40,-48],[-40,-32],[8,-24],[32,-16],[-24,8],[0,8],[16,24]];
-export function inGrass(x,z){return grassTiles.some(([cx,cz])=>Math.abs(x-cx)<tileSize/2&&Math.abs(z-cz)<tileSize/2)}
+export function inGrass(x,z,tiles=grassTiles){return tiles.some(([cx,cz])=>Math.abs(x-cx)<tileSize/2&&Math.abs(z-cz)<tileSize/2)}
 export const approaches=[
  [[-38,-78],[-31,-60],[-41,-35],[-24,-12],[-18,8],[-9,20]],
  [[-4,-88],[8,-68],[-5,-46],[5,-29],[-6,-12],[1,12]],

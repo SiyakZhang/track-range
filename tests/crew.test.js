@@ -122,6 +122,21 @@ function fixture(){
    return {count:enemies.length,nearestZ,behindWall,defeated,friendlyHp:ally.hp,respawned:soldier.hp>0,
     distance:camper.root.position.distanceTo(soldier.root.position),rear:soldier.root.position.z};
   },
+  visitGoal(idx,peer=false){
+   const model=peer?buddy:player;
+   const [x,z]=idx===2?operation.exit:operation.points[idx];
+   model.rigid.setTranslation(v(x,ground(z,x)+.88,z),true);model.rigid.setLinvel(v(),true);
+  },
+  hitGoal(idx){
+   const [x,z]=operation.points[idx],at=v(x,ground(z,x)+2,z+6);
+   shot(at,v(0,0,-1),true,null);projectiles();
+  },
+  unlockedRoutes(){
+   const gate=dividerWalls.find(w=>w.group.position.x===0);
+   shot(gate.group.position.clone().add(v(0,2,6)),v(0,0,-1),true,null);projectiles();
+   const points=[...operation.points];if(operation.exit)points.push(operation.exit);
+   return points.every(([x,z])=>navigate.route(player.root.position,x,z).length>0);
+  },
   callSupport(){nextSupport=t;defenseMission()},
   droneSortie(){
    body.setTranslation(v(8,1,16),true);spawnEnemy(-32,24,0);world.step();syncVehicle(player);
@@ -200,6 +215,31 @@ test('LAN crew and defense objectives',async t=>{
    await p.waitForFunction(()=>!!window.probe);
    assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,3);
    await p.close();
+  });
+  for(const id of ['supply','relay','quarry'])await t.test('playable operation '+id,async()=>{
+   const h=await open(origin+'?level='+id);await step(h,4);
+   assert.ok(await h.evaluate(()=>window.probe.unlockedRoutes()));
+   const visit=async(idx,n=4,peer=false)=>{await h.evaluate(([i,p])=>window.probe.visitGoal(i,p),[idx,peer]);await step(h,n)};
+   let guest;
+   if(id==='supply'){
+    await visit(1);
+    await h.locator('#hostRoom').click();await h.waitForFunction(()=>document.querySelector('#invite').value);
+    const invite=new URL(await h.locator('#invite').inputValue());invite.host=new URL(origin).host;
+    guest=await open(invite.href);await h.waitForFunction(()=>window.probe.state().joined);await step(h,6);
+    await guest.waitForFunction(()=>window.probe.state().snapshot?.operationState.done[1]);
+    await visit(0,4,true);await visit(2,6,true);
+   }else if(id==='relay'){
+    await visit(1,20);await visit(0,180);
+    assert.ok(!(await h.evaluate(()=>window.probe.state().done)));
+    await visit(0,190);await visit(1,370);
+   }else{
+    await visit(2);assert.ok(!(await h.evaluate(()=>window.probe.state().done)));
+    for(const i of [1,0]){await h.evaluate(i=>window.probe.hitGoal(i),i);await step(h,3)}
+   }
+   assert.equal(await h.evaluate(()=>window.probe.state().outcome),true);
+   assert.ok(await h.locator('dialog').isVisible());
+   if(guest){await guest.waitForFunction(()=>window.probe.state().outcome===true);await guest.close()}
+   await h.close();
   });
   await t.test('opening wall conceals the first wave from spotting and lock',async()=>{
    const h=await open(origin+'?level=defense');await step(h,150);

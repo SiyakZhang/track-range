@@ -1,10 +1,11 @@
+import {operationMission} from './mission.js';
 import {dressValley} from './valley.js';
 import {createInfantry} from './infantry.js';
 import {buildGrass,makeBrickMaterial,createArcade} from './arcade.js';
 import {battlefieldAudio} from './audio.js';
 import {makeRadar} from './radar.js';
-import {field,fieldHeight,blocks,bricks,baseZ,dividerZ,grassTiles,tileSize,inGrass,approaches,makeNavigator} from './battlefield.js';
-import {roomLink,visiting,defense} from './room.js';
+import {field,fieldHeight,blocks as fieldBlocks,bricks as fieldBricks,baseZ,dividerZ,grassTiles as fieldGrass,tileSize,inGrass as insideGrass,approaches,makeNavigator} from './battlefield.js';
+import {roomLink,visiting,defense,operation} from './room.js';
 import { decorateRange } from './art.js';
 import { createEffects } from './effects.js';
 import { loadBodywork } from './bodywork.js';
@@ -19,8 +20,9 @@ const world = new R.World({x:0,y:-16,z:0});
 const dt = 1/60;
 world.timestep = dt;
 const scene = new T.Scene();
-scene.background = new T.Color(0xbacbd1);
-scene.fog = new T.FogExp2(0xbacbd1,.008);
+const sky=operation?.sky??0xbacbd1;
+scene.background = new T.Color(sky);
+scene.fog = new T.FogExp2(sky,.008);
 const camera = new T.PerspectiveCamera(59,1,.1,340);
 const renderer = new T.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
@@ -61,6 +63,10 @@ function ground(z,x=0){
  if(run<31)return 7-.28*(31-run)**2/12;
  return 7;
 }
+const blocks=operation?[...fieldBlocks.filter(b=>b[1]===dividerZ),...operation.blocks.map(([x,z])=>[x,z,8,8])]:fieldBlocks;
+const bricks=operation?[...fieldBricks.filter(b=>b[1]===dividerZ||b[1]>=32),...operation.bricks]:fieldBricks;
+const grassTiles=operation?operation.grass:fieldGrass;
+function inGrass(x,z){return insideGrass(x,z,grassTiles)}
 const bounds=defense?field:{half:32,north:-108,south:40};
 const edge=bounds.half-1;
 const verts=[],indices=[];
@@ -108,8 +114,16 @@ if(!defense)decorateRange({box,solid,ground});
 if(defense){
  for(const [x,z,w,d] of blocks){
   const [low,high]=foundation(x,z,w,d),y=high+(z===dividerZ?8:5.6),bottom=low-.1;
-  solid(x,(y+bottom)/2,z,w,y-bottom,d,0x66757a);
+  const yard=operation&&z!==dividerZ?operation.kind:null;
+  const color=yard==='collect'?0x866643:yard==='break'?0x9d8e7b:0x66757a;
+  solid(x,(y+bottom)/2,z,w,y-bottom,d,color);
   concreteCover.push({x,z,w,d,bottom,top:y});
+  if(yard==='collect'||yard==='break'){
+   const courses=yard==='collect'?8:3;
+   for(let i=1;i<=courses;i++)box(x,bottom+(y-bottom)*i/courses-.1,z,w+.05,.14,d+.05,yard==='collect'?0x594836:0x786e65);
+   if(yard==='collect')for(const dx of [-2.6,2.6])box(x+dx,(bottom+y)/2,z,.21,y-bottom+.12,d+.12,0x435256);
+   continue;
+  }
   for(const dx of [-3.3,3.3])for(const side of [-1,1])box(x+dx,(bottom+y)/2,z+side*(d/2-.08),.55,y-bottom,.25,0x89918c);
   box(x,y-.55,z,w,.17,d+.06,0x485a61);
   box(x,y+.08,z,w,.16,d,0xa4afa9);
@@ -148,6 +162,8 @@ if(base){
  box(0,4.4,baseZ,1.4,1.2,1.4,0x83d0c9);
  document.querySelector('h1').textContent='赤岩前哨';
 }
+const mission=operation?operationMission(operation,scene,ground,walls,box):null;
+if(operation){document.title=operation.title;document.querySelector('aside h1').textContent=operation.title}
 const dividerWalls=walls.filter(w=>defense&&w.group.position.z===dividerZ);
 function acrossClosedDivider(a,b){
  return defense&&(a.z-dividerZ)*(b.z-dividerZ)<0&&dividerWalls.every(w=>w.group.visible&&w.group.parent);
@@ -219,6 +235,7 @@ function spawnEnemy(x,z,i,ally=false){
  (ally?allies:enemies).push({model,collider,x,z,ally,hp:ally?1:2,lane:x< -8?0:x>8?2:1,leg:ally?0:wave===2?1:2,path:null,cursor:0,pauseUntil:0,lastMove:0,progress:v(x,ground(z,x),z),cooldown:ally?5:3+i%3,dx:0,patrolSign:1,target:null,gas:0,turn:0,brake:true,think:0});
 }
 if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true);spawnEnemy(-22,22,2,true)}
+if(operation)operation.guards.forEach(([x,z],i)=>spawnEnemy(x,z,i));
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
 const playerMaxHp=7;
 const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=playerMaxHp,cooldown=0,t=0,locked=null,done=false,fire=false;
@@ -306,7 +323,7 @@ function shot(pos,dir,friendly,source=friendly?player:null){
 function finish(win){
  if(done)return;outcome=win;done=true;fire=false;document.exitPointerLock?.();const d=document.querySelector('dialog');
  d.querySelector('h2').textContent=win?'试炼完成':'车辆失去行动能力';
- d.querySelector('p').textContent=defense?(win?'已守住前哨的三波进攻。':baseHp<=0?'前哨已失守。':'小队失去行动能力。'):win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';if(win)d.showModal();else setTimeout(()=>d.showModal(),1050);
+ d.querySelector('p').textContent=defense?(win?'已守住前哨的三波进攻。':baseHp<=0?'前哨已失守。':'小队失去行动能力。'):win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';if(operation&&win){d.querySelector('h2').textContent=operation.title;d.querySelector('p').textContent=operation.success}if(win)d.showModal();else setTimeout(()=>d.showModal(),1050);
 }
 // Use the struck collider face in chassis coordinates. Top and bottom contacts
 // use the incoming direction to resolve the horizontal arcade armor sector.
@@ -352,7 +369,7 @@ function projectiles(){
   if(hit){
    p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);
    const handle=hit.collider.handle,owner=hit.collider.parent()?.handle,hitPlayer=owner===body.handle;
-   if(!s.friendly&&base&&handle===base.userData.collider.handle){
+   if(!operation&&!s.friendly&&base&&handle===base.userData.collider.handle){
     baseHp=Math.max(0,baseHp-1);hitNotice='前哨正在受击';noticeUntil=t+2.5;
     if(!baseHp)finish(false);
    }
@@ -559,14 +576,14 @@ function thinkEnemy(e){
   const hit=world.castRay(new R.Ray(eye,delta.normalize()),range+2,true,undefined,undefined,undefined,m.rigid);
   if(hit?.collider.parent()?.handle===target.rigid.handle){e.target=target;break}
  }
- if(defense&&!e.ally&&p.distanceTo(base.position)<30){
+ if(defense&&!operation&&!e.ally&&p.distanceTo(base.position)<30){
   const toBase=base.position.clone().sub(eye);
   const obstruction=world.castRay(new R.Ray(eye,toBase.clone().normalize()),toBase.length()+2,true,undefined,undefined,undefined,m.rigid);
   if(obstruction?.collider.handle===base.userData.collider.handle)e.target=base;
   else if(!e.target)e.target=walls.find(w=>w.alive&&w.collider.handle===obstruction?.collider.handle)??null;
  }
  let gate=null;
- if(defense&&!e.ally&&p.z<dividerZ+7){
+ if(defense&&!operation&&!e.ally&&p.z<dividerZ+7){
   const closest=dividerWalls.reduce((best,w)=>Math.abs(w.group.position.x-e.x)<Math.abs(best.group.position.x-e.x)?w:best);
   gate=closest;
   if(!e.target&&gate.alive){
@@ -582,7 +599,8 @@ function thinkEnemy(e){
  if(defense){
   const stops=e.ally?(e.x<0?[[-14,-9],[-23,-16],[-12,-5]]:[[24,-6],[19,-17],[17,-6]]):approaches[e.lane];
   const breach=gate?.alive?gate:null;
-  const goal=gate?[gate.group.position.x,dividerZ+(breach?-16:12)]:stops[e.leg]??[e.lane===0?-5:e.lane===2?5:0,20];
+  const opGoal=operation?(e.ally?mission.markers()[0]:null):null;
+  const goal=operation?(opGoal?[opGoal.x,opGoal.z]:[e.x+(e.leg%2?5:-5),e.z]):gate?[gate.group.position.x,dividerZ+(breach?-16:12)]:stops[e.leg]??[e.lane===0?-5:e.lane===2?5:0,20];
   if(t<e.pauseUntil){e.brake=true;e.gas=e.turn=0;return}
   if(!e.path){
    e.path=navigate.route(p,...goal);e.cursor=0;e.lastMove=t;e.progress.copy(p);
@@ -590,7 +608,7 @@ function thinkEnemy(e){
   while(e.cursor<e.path.length&&Math.hypot(e.path[e.cursor].x-p.x,e.path[e.cursor].z-p.z)<2.5)e.cursor++;
   if(e.cursor>=e.path.length){
    if(breach){e.target=breach;e.gas=e.turn=0;e.brake=true;return}
-   if(e.ally)e.leg=(e.leg+1)%stops.length;else e.leg=p.z>dividerZ?stops.length:Math.min(stops.length,e.leg+1);
+   if(operation)e.leg++;else if(e.ally)e.leg=(e.leg+1)%stops.length;else e.leg=p.z>dividerZ?stops.length:Math.min(stops.length,e.leg+1);
    e.pauseUntil=t+(e.ally?2.5:1.1+e.lane*.42);e.path=null;e.brake=true;e.gas=e.turn=0;return;
   }
   const node=e.path[e.cursor];waypoint.set(node.x,p.y,node.z);
@@ -694,7 +712,14 @@ function tick(){
   const crew=[hp>0?player:null,joined&&peerHp>0?buddy:null].filter(Boolean);
   foot.update(t,dt,[...crew,...allies.filter(a=>a.hp).map(a=>a.model),...enemies.filter(a=>a.hp).map(a=>a.model)],crew);
   baseMachineGun();
-  defenseMission();
+  if(mission){
+   const won=mission.update(crew,dt);
+   if(won){$('mission').textContent=operation.success;finish(true);return}
+   if(!wave&&mission.goals.some(g=>g.done)){
+    wave=1;operation.reserve.forEach(([x,z])=>spawnEnemy(x,z,enemies.length));
+    for(const a of allies)a.path=null;
+   }
+  }else defenseMission();
  }
  else {
  if(stage===0&&walls.every(w=>!w.alive))stage=1;
@@ -707,9 +732,9 @@ function tick(){
  }
  if(p.y< -5&&hp>0){hp=0;destroyVehicle(player);if(!joined||peerHp<=0)finish(false)}
  if(buddy?.rigid&&peerHp>0&&buddy.root.position.y< -5){peerHp=0;destroyVehicle(buddy);if(hp===0)finish(false)}
- $('mission').textContent=defense?(wave?'守卫前哨 · 第 '+wave+'/3 波':'友军就位 · 首波将至')+' · 基地 '+baseHp+'/6 · 敌车 '+enemies.filter(e=>e.hp>0).length+' · 友军 '+allies.filter(e=>e.hp>0).length:(stage+1)+' / 4　'+tasks[stage];
+ $('mission').textContent=mission?mission.label():defense?(wave?'守卫前哨 · 第 '+wave+'/3 波':'友军就位 · 首波将至')+' · 基地 '+baseHp+'/6 · 敌车 '+enemies.filter(e=>e.hp>0).length+' · 友军 '+allies.filter(e=>e.hp>0).length:(stage+1)+' / 4　'+tasks[stage];
  $('status').textContent='装甲　'+hp+' / '+playerMaxHp+'　｜　'+(cooldown>0?'装填 '+cooldown.toFixed(1)+' s':'就绪')+(blocked?'　炮管受阻':'')+(noticeUntil>t?'　'+hitNotice:'');
- $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　炮管 '+(player.gun.rotation.x/rad).toFixed(1)+'°　｜　'+(defense?'守卫前哨':stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
+ $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　炮管 '+(player.gun.rotation.x/rad).toFixed(1)+'°　｜　'+(operation?operation.title:defense?'守卫前哨':stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
  sun.position.set(p.x-28,p.y+55,p.z+18);sun.target.position.copy(p);
 }
 function peerAim(){
@@ -735,7 +760,7 @@ function pose(m,health){
  return [m.root.position.toArray(),m.root.quaternion.toArray(),m.turret.rotation.y,m.gun.rotation.x,health,m.belts,m.wheels.map(w=>w.position.y),m.kickTime,v().copy(m.rigid.linvel()).toArray(),m.revealedUntil??0];
 }
 function broadcast(){
- room.send({type:'state',gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
+ room.send({type:'state',operationState:mission?.snapshot(),gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
   host:pose(player,hp),peer:pose(buddy,peerHp),peerHp,peerCooldown,peerBlocked,peerMarker,peerImpact,notice:noticeUntil>t?hitNotice:'',
   friends:allies.map(e=>pose(e.model,e.hp)),targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
   rounds:shells.map(s=>[s.obj.position.toArray(),s.obj.quaternion.toArray(),!!s.drone]),events});
@@ -762,6 +787,7 @@ function receiveState(s){
   previousYaw=yaw;previousPitch=pitch;
  }
  copyPose(player,s.host);copyPose(buddy,s.peer);
+ if(mission&&s.operationState)mission.receive(s.operationState);
  if(baseGun&&s.gunPose){[gunMount.rotation.y,baseGun.rotation.x]=s.gunPose}
  if(foot&&s.infantry)foot.receive(s.infantry,s.arcade.t);
  if(arcade&&s.arcade){arcade.receive(s.arcade);setArcadeHud(s.arcadeHud)}
@@ -865,7 +891,7 @@ renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));l
   e.model.root.visible=!acrossClosedDivider(local.root.position,p)&&(!inGrass(p.x,p.z)||spotted(local,e));
  }
  const visibleFoes=enemies.filter(e=>local&&spotted(local,e));
- const chart={grass:defense?grassTiles:[],walls,base,local,friends:[...allies.filter(a=>a.hp>0).map(a=>a.model),visiting?player:buddy],
+ const chart={objectives:mission?.markers(),grass:defense?grassTiles:[],walls,base,local,friends:[...allies.filter(a=>a.hp>0).map(a=>a.model),visiting?player:buddy],
   foes:visibleFoes.filter(e=>e.model.root.position.distanceTo(local.root.position)<62).map(e=>e.model)};
  drawRadar(chart);
  if(now>=nextReport&&local){
