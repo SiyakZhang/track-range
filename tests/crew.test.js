@@ -15,21 +15,21 @@ function fixture(){
   state(){return {supportShots,joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
    warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),units:enemies.map(e=>[e.hp,e.model.root.position.toArray(),e.leg,e.target===base,e.target===player,e.gas,e.turn]),friendHp:allies.map(a=>a.hp),snapshot:lastState}},
   expedition(){
-   return {sector,seed:runSeed,skills:drivers.map(d=>Object.keys(d.skills)),quota,issued};
+   return {sector,round:campaignRound,seed:runSeed,skills:drivers.map(d=>Object.keys(d.skills)),quota,issued};
   },
   clearExpedition(){
-   const counts=[];
+   const counts=[];let bossHp=0;
    for(let zone=0;zone<3;zone++){
     player.root.position.set(-16,1,run.sectors[zone].z);
-    advanceRun([player]);awardChoice(0,drivers[0].offers[0],zone);
+    advanceRun([player]);awardChoice(0,drivers[0].offers[0],drivers[0].round);
     let cleared=0;
     for(let frame=0;frame<150&&!done&&sector===zone;frame++){
      t+=2;advanceRun([player]);
-     for(const e of enemies)if(e.hp){e.hp=0;destroyVehicle(e.model);cleared++}
+     for(const e of enemies)if(e.hp){if(e.boss)bossHp=e.maxHp;e.hp=0;destroyVehicle(e.model);cleared++}
     }
     counts.push(cleared);
    }
-   return {counts,outcome};
+   return {counts,outcome,bossHp};
   },
   playBuild(order){
    function check(ok,what){if(!ok)throw Error(order.join('/')+' sector '+sector+': '+what)}
@@ -37,7 +37,7 @@ function fixture(){
    for(let zone=0;zone<3;zone++){
     const z=run.sectors[zone].z,at=v(-16,ground(z,-16)+1,z);
     body.setTranslation(at,true);player.root.position.copy(at);body.setLinvel(v(),true);
-    advanceRun([player]);check(d.offers.includes(order[zone]),'card missing');
+    campaignRound=zone+2;advanceRun([player]);check(d.offers.includes(order[zone]),'card missing');
     awardChoice(0,order[zone],zone);t+=2;advanceRun([player]);
     const target=enemies.find(e=>e.hp>0);check(target,'no enemy');
     const near=player.root.position.clone().add(v(0,0,-9));
@@ -110,6 +110,13 @@ function fixture(){
    for(let j=0;j<180;j++)effects.update(dt);
    const lingering=[count('mushroom-small'),count('mushroom-large')];for(let j=0;j<360;j++)effects.update(dt);
    return {order,initial,lingering,remaining:count('mushroom-large')};
+  },
+  giantLanding(){
+   sharedXp=34;drivers[0].skills={giant:0,rotor:30};drivers[0].offers=[];
+   function sim(n,input){keys.clear();input.forEach(k=>keys.add(k));for(let j=0;j<n;j++){t+=dt;drive();heading=0;elevation=-.21;aim()}}
+   sim(180,['Space']);action(0,'F');sim(260,['Space','KeyS']);action(0,'F');sim(540,[]);
+   const z=player.root.position.z;sim(300,['KeyW']);
+   return {travel:z-player.root.position.z,pitch:player.root.rotation.x,tracks:player.touches,solid:!barrelCollider.isSensor()};
   },
   helicopterTrial(){
    const d=drivers[0];d.skills.rotor=sharedXp;d.offers=[];action(0,'F');
@@ -367,8 +374,9 @@ test('LAN crew and defense objectives',async t=>{
  try{
   await server.listen();browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
   const origin=server.resolvedUrls.local[0],errors=[];
-  async function open(url){
+  async function open(url,round=1){
    const p=await browser.newPage();p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
+   if(round>1)await p.addInitScript(n=>{if(!sessionStorage.getItem('track-range.campaign.1'))sessionStorage.setItem('track-range.campaign.1',JSON.stringify({round:n,xp:0,builds:[{},{}]}))},round);
    await p.goto(url);await p.waitForFunction(()=>window.probe);return p;
   }
   const step=(p,n)=>p.evaluate(n=>window.probe.step(n),n);
@@ -382,7 +390,7 @@ test('LAN crew and defense objectives',async t=>{
    await p.close();
   });
   await t.test('expedition draft, marked delivery, timeout and size changes',async()=>{
-   const h=await open(origin+'?level=assault&seed=21');await step(h,2);
+   const h=await open(origin+'?level=assault&seed=21',2);await step(h,2);
    assert.equal(await h.locator('#draft button').count(),3);
    await h.locator('#draft button').nth(1).click();await step(h,4);
    const state=await h.evaluate(()=>window.probe.expedition());
@@ -401,6 +409,26 @@ test('LAN crew and defense objectives',async t=>{
    const h=await open(origin+'?level=assault&seed=10');
    const result=await h.evaluate(()=>window.probe.mushroomCycle());
    assert.deepEqual(result,{order:[false,false,true,false,false,true],initial:[4,2],lingering:[0,2],remaining:0});await h.close();
+  });
+  await t.test('fivefold hull drives forward after landing in the reported Edge seed',async()=>{
+   const h=await open(origin+'?level=assault&seed=3706210924');const r=await h.evaluate(()=>window.probe.giantLanding());
+   assert.ok(r.travel>15&&Math.abs(r.pitch)<.15&&r.tracks.every(Boolean)&&r.solid,JSON.stringify(r));await h.close();
+  });
+  await t.test('six victorious expeditions award next-round cards and two commanders',async()=>{
+   const h=await open(origin+'?level=assault&seed=42');
+   let previous=[];
+   for(let n=1;n<=6;n++){
+    await step(h,3);assert.equal((await h.evaluate(()=>window.probe.expedition())).round,n);
+    assert.deepEqual((await h.evaluate(()=>window.probe.expedition())).skills[0],previous);
+    if(n===1)assert.equal(await h.locator('#draft').isVisible(),false);
+    else{await h.locator('#draft button').first().click();await step(h,2)}
+    previous=(await h.evaluate(()=>window.probe.expedition())).skills[0];
+    assert.equal(previous.length,n-1);
+    const result=await h.evaluate(()=>window.probe.clearExpedition());
+    assert.deepEqual(result,{counts:[6,9,12],outcome:true,bossHp:n===3?10:n===6?15:0});
+    await h.locator('dialog button').click();await h.waitForFunction(()=>window.probe&&!window.probe.state().done);
+   }
+   assert.equal((await h.evaluate(()=>window.probe.expedition())).round,1);await h.close();
   });
   await t.test('rotor climbs, banks, holds a hover and lands under power',async()=>{
    const h=await open(origin+'?level=assault&seed=31');const r=await h.evaluate(()=>window.probe.helicopterTrial());
@@ -425,10 +453,10 @@ test('LAN crew and defense objectives',async t=>{
   await t.test('all three finite armored reserves resolve with infantry still alive',async()=>{
    const h=await open(origin+'?level=assault&seed=99');
    const result=await h.evaluate(()=>window.probe.clearExpedition());
-   assert.deepEqual(result,{counts:[6,9,12],outcome:true});await h.close();
+   assert.deepEqual(result,{counts:[6,9,12],outcome:true,bossHp:0});await h.close();
   });
   await t.test('expedition crew shares seed and picks separate upgrades',async()=>{
-   const h=await open(origin+'?level=assault&seed=31');await step(h,3);
+   const h=await open(origin+'?level=assault&seed=31',2);await step(h,3);
    await h.locator('#draft button').first().click();await h.locator('#hostRoom').click();
    await h.waitForFunction(()=>document.querySelector('#invite').value);
    const link=new URL(await h.locator('#invite').inputValue());link.host=new URL(origin).host;
@@ -609,6 +637,7 @@ test('LAN crew and defense objectives',async t=>{
    }
    assert.equal(builds.size,180);
    const p=await browser.newPage();p.on('pageerror',e=>errors.push(e.message));
+   await p.addInitScript(()=>sessionStorage.removeItem('track-range.campaign.1'));
    try{for(const keys of expected){
     const seed=builds.get(keys.join('/'));assert.ok(seed!==undefined);
     await p.goto(origin+'?level=assault&seed='+seed);await p.waitForFunction(()=>window.probe);

@@ -65,8 +65,19 @@ function ground(z,x=0){
  return 7;
 }
 const run=assault?makeRun(runSeed):null;
-const drivers=[newDriver(),newDriver()];
-let sector=0,sharedXp=0,footXp=0,issued=0,quota=0,engaged=false,spawnAt=0;
+const campaignKey='track-range.campaign.1';
+function readCampaign(){
+ try{
+  const c=JSON.parse(sessionStorage.getItem(campaignKey));
+  if(c&&Number.isInteger(c.round)&&c.round>=2&&c.round<=6&&Number.isFinite(c.xp)&&Array.isArray(c.builds)&&c.builds.length===2&&c.builds.every(b=>b&&Object.entries(b).every(([id,xp])=>Object.hasOwn(cards,id)&&Number.isFinite(xp))))return c;
+ }catch{}
+ return {round:1,xp:0,builds:[{},{}]};
+}
+const campaign=run&&!visiting?readCampaign():{round:1,xp:0,builds:[{},{}]};
+let campaignRound=campaign.round;
+const driverFor=i=>({...newDriver(),skills:{...campaign.builds[i]}});
+const drivers=[driverFor(0),driverFor(1)];
+let sector=0,sharedXp=campaign.xp,footXp=0,issued=0,quota=0,engaged=false,spawnAt=0;
 const skill=(i,name)=>rank(drivers[i],name,sharedXp);
 const maxHp=i=>[7,12,18,26][skill(i,'giant')];
 const stack=(i,k)=>drivers[i].buff[k]??0;
@@ -356,7 +367,16 @@ function shot(pos,dir,friendly,source=friendly?player:null){
 function finish(win){
  if(done)return;$('draft').hidden=true;outcome=win;done=true;fire=false;document.exitPointerLock?.();const d=document.querySelector('dialog');
  d.querySelector('h2').textContent=win?'试炼完成':'车辆失去行动能力';
- d.querySelector('p').textContent=defense?(win?'已守住前哨的三波进攻。':baseHp<=0?'前哨已失守。':'小队失去行动能力。'):win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';if(run&&win){d.querySelector('h2').textContent='远征胜利';d.querySelector('p').textContent='三个战区的敌方装甲部队已全部清除。'}if(operation&&win){d.querySelector('h2').textContent=operation.title;d.querySelector('p').textContent=operation.success}if(win)d.showModal();else setTimeout(()=>d.showModal(),1050);
+ d.querySelector('p').textContent=defense?(win?'已守住前哨的三波进攻。':baseHp<=0?'前哨已失守。':'小队失去行动能力。'):win?'已突破赤岩试车场，抵达撤离门。':'重新出发，再试一次。';if(run&&win){
+  const final=campaignRound===6;
+  d.querySelector('h2').textContent=final?'远征战役完成':'第 '+campaignRound+' 局胜利';
+  d.querySelector('p').textContent=final?'最终指挥车已被摧毁。':visiting?'与房主会合，下一局领取改装。':'下一局可领取一项改装，已获得的能力和经验会保留。';
+  d.querySelector('button').textContent=final?'开启新战役':visiting?'返回战场选择':'进入下一局';
+  if(!visiting){
+   if(final)sessionStorage.removeItem(campaignKey);
+   else sessionStorage.setItem(campaignKey,JSON.stringify({round:campaignRound+1,xp:sharedXp,builds:drivers.map(d=>d.skills)}));
+  }
+ }if(operation&&win){d.querySelector('h2').textContent=operation.title;d.querySelector('p').textContent=operation.success}if(win)d.showModal();else setTimeout(()=>d.showModal(),1050);
 }
 // Use the struck collider face in chassis coordinates. Top and bottom contacts
 // use the incoming direction to resolve the horizontal arcade armor sector.
@@ -456,6 +476,7 @@ function applyDrive(model,gas,turn,brake){
  model.steering=T.MathUtils.damp(model.steering,turn,3,dt);
  const limit=(model.throttle<0?5:12)*(model.pace??1);
  const impulses=[];
+ const tall=ride>1.35, supportAxis=tall?v(0,1,0):up;
  const gravity=v().copy(world.gravity),normalGravity=Math.max(1,-gravity.dot(up));
  for(let s=0;s<2;s++){
   const sign=s?1:-1;
@@ -476,7 +497,9 @@ function applyDrive(model,gas,turn,brake){
    model.wheels[s*wheelStations.length+i].position.y=T.MathUtils.clamp(.34-distance/model.root.scale.x,-.78,-.18);
    if(!hit)continue;
    const vel=v().copy(rigid.velocityAtPoint(point));
-   const load=T.MathUtils.clamp((1.08-distance/model.root.scale.x)*51-vel.dot(up)*(5.8+.6*(model.spring??0)),0,38);
+   const error=1.08-distance/ride;
+   const stiffness=51*(tall?ride/footprint:1);
+   const load=T.MathUtils.clamp(error*stiffness-vel.dot(supportAxis)*(5.8+.6*(model.spring??0)),0,38);
    if(load<=0)continue;
    model.touches[s]=true;
    const along=vel.dot(forward);
@@ -487,8 +510,8 @@ function applyDrive(model,gas,turn,brake){
     T.MathUtils.clamp((model.belts[s]-along)*1.30,-5.4,5.4):-along*.17;
    const force=forward.clone().multiplyScalar(traction-support*gravity.dot(forward))
     .addScaledVector(side,-vel.dot(side)*2.4-support*gravity.dot(side)).clampLength(0,load*grip);
-   impulses.push([up.clone().multiplyScalar(load*dt),point]);
-   impulses.push([force.multiplyScalar(dt),point.clone().addScaledVector(up,-distance*.72)]);
+   impulses.push([supportAxis.clone().multiplyScalar(load*dt),point]);
+   impulses.push([force.multiplyScalar(dt),point.clone().addScaledVector(up,-Math.min(distance,tall?footprint:Infinity)*.72)]);
   }
  }
  for(const [impulse,point] of impulses)rigid.applyImpulseAtPoint(impulse,point,true);
@@ -705,6 +728,7 @@ function ai(){
     if(t<e.fireAfter)continue;
    }
    shot(m.gun.localToWorld(v(0,0,-barrelLength)),bore,e.ally,m);shells.at(-1).warnTarget=e.warning;e.warning=null;e.aimTarget=null;e.cooldown=e.ally?7.8:imperfect?2.7+random()*1.2:5.5+i%3;
+   if(e.boss){e.followUp=!e.followUp;e.cooldown=e.followUp?.95:4.8;}
   }else e.warning=null;
  }
 }
@@ -712,7 +736,8 @@ let nextSupport=32,supportIndex=0;
 let localAction=0,peerAction=0,actionKey='',requestedCard='',requestedRound=-1,chooserKey='';
 function runLabel(){
  const alive=enemies.filter(e=>e.hp>0).length;
- return '战区 '+(sector+1)+'/3 · 场上敌车 '+alive+' · 待援 '+Math.max(0,quota-issued)+(engaged?'':' · 向北推进至地图标记');
+ const boss=enemies.find(e=>e.boss&&e.hp>0);
+ return '第 '+campaignRound+'/6 局 · '+(campaignRound%3===0?(boss?'指挥车 '+boss.hp+'/'+boss.maxHp:'指挥车战区')+' · ':'')+'战区 '+(sector+1)+'/3 · 场上敌车 '+alive+' · 待援 '+Math.max(0,quota-issued)+(engaged?'':' · 向北推进至地图标记');
 }
 function awardChoice(i,id,round){
  const d=drivers[i];if(!run||done||d.round!==round||!d.offers.includes(id))return;
@@ -732,10 +757,21 @@ function drawChoice(i){
  const altitude=pos?Math.round(pos.y-ground(pos.z,pos.x)):0;
  $('runKit').textContent=Object.keys(d.skills).map(k=>cards[k][0]+' '+skill(i,k)+'级'+(skill(i,k)<3?'（'+(sharedXp-d.skills[k])+'/'+(skill(i,k)===1?12:30)+'）':'')).join(' · ')+(d.landing?' · 旋翼缓降':d.flight?' · 高度 '+altitude+' · 电量 '+Math.ceil(d.fuel*100)+'%':'')+('atom' in d.skills?(d.atomShots===2?' · 下一发：大蘑菇':' · 大蘑菇倒计数 '+(3-d.atomShots)):'');
 }
+function decorateBoss(e){
+ if(e.boss)return;e.boss=true;
+ const m=e.model,scale=1.5;m.root.scale.setScalar(scale);
+ if(!visiting){
+  m.rigid.collider(0).setHalfExtents(v(1.4*1.35,.4*scale,2.13*1.35));
+  e.collider.setHalfExtents(v(1.15*scale,.42*scale,1.38*scale));e.collider.setTranslationWrtParent(v(0,.69*scale,-.05*scale));
+ }
+ const roof=e.model.turret;
+ for(const dx of [-1.1,1.1]){box(dx,.55,0,.2,.55,1.8,0xdd9a3d,roof);box(dx,.97,.45,.22,.27,.22,0xfe5c38,roof)}
+ box(0,.95,.48,1.6,.3,.24,0x994038,roof);
+}
 function advanceRun(crew){
  replenishAllies();
  const zone=run.sectors[sector];
- for(const i of [0,1])if(i===0||joined)offer(drivers[i],sector,runSeed,i);
+ if(campaignRound>1)for(const i of [0,1])if(i===0||joined)offer(drivers[i],campaignRound-2,runSeed,i);
  if(!quota)quota=zone.count+(joined?2:0);
  if(!engaged&&crew.some(m=>m.root.position.z<=zone.z+40)&&crew.some(m=>!drivers[m===buddy?1:0].offers.length))engaged=true;
  const alive=enemies.filter(e=>e.hp>0).length;
@@ -746,7 +782,11 @@ function advanceRun(crew){
   const start=connected?pad:lane;
   const slots=[start,...start.edges].filter(n=>![...enemies,...allies].some(e=>e.hp&&Math.hypot(n.x-e.model.root.position.x,n.z-e.model.root.position.z)<4)&&crew.every(m=>Math.hypot(n.x-m.root.position.x,n.z-m.root.position.z)>7));
   if(slots.length){spawnEnemy(slots[0].x,slots[0].z,enemies.length);const e=enemies.at(-1);
-   e.elite=sector>0&&issued%3===2;e.maxHp=e.hp=e.elite?3+sector:2;e.cooldown=e.elite?1.8:2.8;issued++;spawnAt=t+1.6}
+   e.elite=sector>0&&issued%3===2;e.maxHp=e.hp=e.elite?3+sector:2;e.cooldown=e.elite?1.8:2.8;issued++;
+   if(sector===2&&issued===quota&&campaignRound%3===0){
+    decorateBoss(e);e.elite=true;e.maxHp=e.hp=(campaignRound===3?10:15)+(joined?4:0);
+   }
+   spawnAt=t+1.6}
   else spawnAt=t+.5;
  }
  for(const e of enemies)if(!e.hp&&!e.scored){e.scored=true;sharedXp+=e.elite?6:3}
@@ -754,7 +794,7 @@ function advanceRun(crew){
  if(engaged&&issued===quota&&!enemies.some(e=>e.hp)){
   if(sector===2){finish(true);return}
   sector++;footXp=0;quota=0;issued=0;engaged=false;spawnAt=t+1.5;
-  offer(drivers[0],sector,runSeed,0);if(joined)offer(drivers[1],sector,runSeed,1);
+
  }
  drawChoice(0);
 }
@@ -786,7 +826,7 @@ function action(i,key){
  const rotor=skill(i,'rotor'),lift=skill(i,'lift');
  if(key==='F'&&rotor){
   if(d.flight){d.flight=0;d.landing=true;return}
-  if(d.fuel>.22){d.landing=false;d.flight=Math.max(dt,t);d.alt=12+rotor*2}return;
+  if(d.fuel>.22){(i?m.barrel:barrelCollider).setSensor(true);d.landing=false;d.flight=Math.max(dt,t);d.alt=12+rotor*2}return;
  }
  if(lift&&key===(rotor?'G':'F')&&t>=d.liftReady){
   const near=enemies.filter(e=>e.hp&&e.model.root.position.distanceTo(m.root.position)<36).sort((a,b)=>m.root.position.distanceTo(a.model.root.position)-m.root.position.distanceTo(b.model.root.position));
@@ -836,9 +876,14 @@ function runVehicle(i,m,input,yaw,dt){
   d.fuel=Math.max(0,d.fuel-dt/(16+4*level));
   if(!d.fuel){d.flight=0;d.landing=true}
  }
- if(d.landing&&height<1.1*scale){d.landing=false;return false}
+ const support=d.landing&&world.castRay(new R.Ray(p,v(0,-1,0)),1.1*scale,true,undefined,undefined,undefined,m.rigid);
+ if(d.landing&&(height<1.1*scale||support)&&Math.abs(m.rigid.linvel().y)<6){
+  d.landing=false;m.turret.rotation.y=0;m.gun.rotation.x=.12;
+  const collider=i?m.barrel:barrelCollider;syncBarrelCollider(m,collider);collider.setSensor(false);
+  m.throttle=m.steering=0;m.belts.fill(0);return false;
+ }
  const spin=d.landing?1:Math.min(1,(t-d.flight)/.65);
- m.turret.rotation.y+=dt*(30+3*level)*spin;m.gun.rotation.x=0;
+ m.turret.rotation.y+=dt*(30+3*level)*spin;m.gun.rotation.x=0;syncBarrelCollider(m,i?m.barrel:barrelCollider);
  const climb=Number(input.includes('Space'))-Number(input.includes('ControlLeft')||input.includes('ControlRight'));
  d.alt=T.MathUtils.clamp(d.alt+dt*climb*14,2,30+level*8);
  const forward=Number(input.includes('KeyW'))-Number(input.includes('KeyS')),side=Number(input.includes('KeyD'))-Number(input.includes('KeyA'));
@@ -846,7 +891,7 @@ function runVehicle(i,m,input,yaw,dt){
  const vertical=d.landing?-Math.min(8,Math.max(1.6,height*.9)):T.MathUtils.clamp((d.alt-height)*2,-9,14);
  const vx=T.MathUtils.damp(vel.x,(-Math.sin(yaw)*forward+Math.cos(yaw)*side)*speed,2,dt);
  const vz=T.MathUtils.damp(vel.z,(-Math.cos(yaw)*forward-Math.sin(yaw)*side)*speed,2,dt);
- const margin=2*scale;
+ const margin=Math.max(4,(barrelLength+1.6)*scale);
  m.rigid.setLinvel(v(T.MathUtils.clamp(vx,-bounds.half+margin-p.x,bounds.half-margin-p.x),
   spin<.8?vel.y:T.MathUtils.damp(vel.y,vertical+.27,5,dt),
   T.MathUtils.clamp(vz,bounds.north+margin-p.z,bounds.south-margin-p.z)),true);
@@ -977,7 +1022,7 @@ function pose(m,health){
  return [m.root.position.toArray(),m.root.quaternion.toArray(),m.turret.rotation.y,m.gun.rotation.x,health,m.belts,m.wheels.map(w=>w.position.y),m.kickTime,v().copy(m.rigid.linvel()).toArray(),m.revealedUntil??0,m.root.scale.x,m.root.scale.y];
 }
 function broadcast(){
- room.send({type:'state',runState:run?{drivers,sector,sharedXp,quota,issued,engaged,concrete:concreteCover.map(c=>c.alive)}:null,operationState:mission?.snapshot(),gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
+ room.send({type:'state',runState:run?{drivers,campaignRound,boss:enemies.findIndex(e=>e.boss),sector,sharedXp,quota,issued,engaged,concrete:concreteCover.map(c=>c.alive)}:null,operationState:mission?.snapshot(),gunPose:baseGun?[gunMount.rotation.y,baseGun.rotation.x]:null,infantry:foot?.snapshot(),arcade:arcade?.snapshot(t),arcadeHud:arcade?arcadeHud(1):'',stage,wave,baseHp,outcome,mission:$('mission').textContent,
   host:pose(player,hp),peer:pose(buddy,peerHp),peerHp,peerCooldown,peerBlocked,peerMarker,peerImpact,notice:noticeUntil>t?hitNotice:'',
   friends:allies.map(e=>pose(e.model,e.hp)),targets:enemies.map(e=>pose(e.model,e.hp)),walls:walls.map(w=>w.alive),
   rounds:shells.map(s=>[s.obj.position.toArray(),s.obj.quaternion.toArray(),!!s.drone]),events});
@@ -1003,7 +1048,7 @@ function receiveState(s){
   if(!$('stab').checked){heading+=Math.atan2(Math.sin(yaw-previousYaw),Math.cos(yaw-previousYaw));elevation=T.MathUtils.clamp(elevation+pitch-previousPitch,-.7,.48)}
   previousYaw=yaw;previousPitch=pitch;
  }
- if(run&&s.runState){const r=s.runState;r.concrete?.forEach((alive,i)=>{if(!alive)removeConcrete(concreteCover[i])});sector=r.sector;sharedXp=r.sharedXp;quota=r.quota;issued=r.issued;engaged=r.engaged;drivers[0]=r.drivers[0];drivers[1]=r.drivers[1];peerHp=s.peerHp;drawChoice(1)}
+ if(run&&s.runState){const r=s.runState;campaignRound=r.campaignRound;r.concrete?.forEach((alive,i)=>{if(!alive)removeConcrete(concreteCover[i])});sector=r.sector;sharedXp=r.sharedXp;quota=r.quota;issued=r.issued;engaged=r.engaged;drivers[0]=r.drivers[0];drivers[1]=r.drivers[1];peerHp=s.peerHp;drawChoice(1)}
  copyPose(player,s.host,drivers[0].flight||drivers[0].landing);
  copyPose(buddy,s.peer,drivers[1].flight||drivers[1].landing);
  if(mission&&s.operationState)mission.receive(s.operationState);
@@ -1013,7 +1058,7 @@ function receiveState(s){
  s.friends.forEach((data,i)=>{if(!allies[i])spawnEnemy(0,24,i,true);allies[i].hp=data?.[4]??0;copyPose(allies[i].model,data)});
  s.targets.forEach((data,i)=>{
   if(!enemies[i])spawnEnemy(0,-65,i);
-  enemies[i].hp=data?.[4]??0;enemies[i].motion=v().fromArray(data?.[8]??[0,0,0]);copyPose(enemies[i].model,data);
+  if(s.runState?.boss===i)decorateBoss(enemies[i]);enemies[i].hp=data?.[4]??0;enemies[i].motion=v().fromArray(data?.[8]??[0,0,0]);copyPose(enemies[i].model,data);
  });
  s.walls.forEach((alive,i)=>{walls[i].group.visible=alive});
  s.rounds.forEach(([p,q,drone],i)=>{
@@ -1039,7 +1084,7 @@ function receiveState(s){
  if(s.outcome!==null&&!done)finish(s.outcome);
 }
 const room=roomLink(startBuddy,()=>{
- peerPress=0;peerAction=0;drivers[1]=newDriver();arcade?.resetPeer();joined=false;peerInput.fire=false;peerInput.keys=[];
+ peerPress=0;peerAction=0;drivers[1]={...newDriver(),skills:drivers[1].skills,round:drivers[1].round,offers:drivers[1].offers,buff:drivers[1].buff};arcade?.resetPeer();joined=false;peerInput.fire=false;peerInput.keys=[];
  if(buddy?.rigid&&peerHp>0){world.removeRigidBody(buddy.rigid);buddy.rigid=null;buddy.root.removeFromParent();buddy=null}
  if(!hp&&!done)finish(false);
 },m=>{
@@ -1109,7 +1154,8 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>keys.delete(e.code));
 if(run){document.title='荒原远征';document.querySelector('aside h1').textContent='荒原远征'}
 function restartLevel(){
- if(run&&!visiting)location.assign('/?level=assault');
+ if(run&&visiting&&done&&outcome)location.assign('/');
+ else if(run&&!visiting)location.assign('/?level=assault');
  else location.reload();
 }
 document.querySelector('dialog button').onclick=restartLevel;
