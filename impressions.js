@@ -73,7 +73,18 @@ export function createTracks(scene,height){
   }
  }
  const previous=new WeakMap();
- return function print(model,grounded){
+ function surfaceHeight(x,z){
+  const tx=Math.floor(x/tileSize)*tileSize,tz=Math.floor(z/tileSize)*tileSize;
+  const pos=tiles.get(key(tx,tz))?.mesh?.geometry.attributes.position;
+  if(!pos)return height(z);
+  const u=(x-tx)/step,w=(z-tz)/step;
+  const i=Math.min(cells-1,Math.floor(u)),j=Math.min(cells-1,Math.floor(w));
+  const a=j*(cells+1)+i,b=a+cells+1;
+  const top=T.MathUtils.lerp(pos.getY(a),pos.getY(a+1),u-i);
+  const bottom=T.MathUtils.lerp(pos.getY(b),pos.getY(b+1),u-i);
+  return T.MathUtils.lerp(top,bottom,w-j);
+ }
+ function print(model,grounded){
   let ends=previous.get(model);if(!ends){ends=[null,null];previous.set(model,ends)}
   const axle=new T.Vector3(1,0,0).applyQuaternion(model.root.quaternion);
   const length=Math.hypot(axle.x,axle.z)||1;
@@ -87,5 +98,6 @@ export function createTracks(scene,height){
     stamp(ends[s].x,ends[s].z,axle.x/length,axle.z/length);
    }
   }
- };
+ }
+ return {print,surfaceHeight};
 }
