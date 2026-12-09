@@ -13,6 +13,14 @@ function fixture(){
   step(n){for(let i=0;i<n;i++)networkTick()},
   state(){return {supportShots,joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
    warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),units:enemies.map(e=>[e.hp,e.model.root.position.toArray(),e.leg,e.target===base,e.target===player,e.gas,e.turn]),friendHp:allies.map(a=>a.hp),snapshot:lastState}},
+  turf(){return {grass:inGrass(player.root.position.x,player.root.position.z),z:player.root.position.z,hp}},
+  incoming(){
+   const pos=player.root.position.clone().add(v(3,0,0));shot(pos,v(-1,0,0),false,null);
+   for(let n=0;n<4;n++)projectiles();
+   return hp;
+  },
+  peerDefenseActive(){return arcadeHud(1).includes('已展开')},
+  moveBuddyToDrop(){buddy.rigid.setTranslation(v(8,1.1,16),true);buddy.rigid.setLinvel(v(),true)},
   cleanWave(){
    for(const e of enemies.filter(e=>e.hp>0)){
     const p=e.model.root.position.clone(),dir=v(1,0,0).applyQuaternion(e.model.root.quaternion);
@@ -84,6 +92,21 @@ test('LAN crew and defense objectives',async t=>{
    assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,2);
    await p.close();
   });
+  await t.test('drive through a grass tile and intercept one enemy round with E',async()=>{
+   const h=await open(origin+'?level=defense');await step(h,12);
+   await h.keyboard.down('w');
+   let entered=false,crossed=false;
+   for(let n=0;n<20;n++){
+    await step(h,12);const state=await h.evaluate(()=>window.probe.turf());
+    entered ||=state.grass;
+    if(state.z<3){crossed=true;break}
+   }
+   assert.ok(entered&&crossed);await h.keyboard.up('w');await h.keyboard.press('e');await step(h,1);
+   const initial=(await h.evaluate(()=>window.probe.turf())).hp;
+   assert.equal(await h.evaluate(()=>window.probe.incoming()),initial);
+   assert.ok(await h.evaluate(()=>window.probe.incoming())<initial);
+   await h.close();
+  });
   await t.test('mid-session join, second driver, shared waves and victory',async()=>{
    const h=await open(origin+'?level=defense');await step(h,150);
    await h.locator('#hostRoom').click();await h.waitForFunction(()=>document.querySelector('#invite').value);
@@ -97,6 +120,12 @@ test('LAN crew and defense objectives',async t=>{
    assert.ok(after.peerZ<start);assert.ok(after.warm>0);
    await g.waitForFunction(z=>window.probe.state().peerZ<z,start);
    await g.keyboard.up('w');await g.evaluate(()=>window.probe.guestFire(false));await step(g,3);
+   await h.evaluate(()=>window.probe.moveBuddyToDrop());await step(h,6);
+   await g.waitForFunction(()=>window.probe.state().snapshot?.arcade?.drones[1]===true);
+   assert.equal(await g.evaluate(()=>window.probe.state().snapshot.arcade.items[0]),false);
+   await g.keyboard.press('e');await step(g,3);
+   await h.waitForFunction(()=>window.probe.peerDefenseActive());await step(h,3);
+   await g.waitForFunction(()=>window.probe.state().snapshot.arcadeHud.includes('已展开'));
    for(let w=1;w<=3;w++){
     const progress=await h.evaluate(()=>window.probe.state());assert.equal(progress.wave,w);
     await h.evaluate(()=>window.probe.cleanWave());await step(h,250);
@@ -135,7 +164,7 @@ test('LAN crew and defense objectives',async t=>{
     await step(h,600);if(await h.evaluate(()=>window.probe.state().done))break;
    }
    const state=await h.evaluate(()=>window.probe.state());
-   assert.ok(state.supportShots>0);assert.deepEqual(state.friendHp,[0,0]);assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
+   assert.ok(state.supportShots>0,JSON.stringify(state));assert.deepEqual(state.friendHp,[0,0]);assert.equal(state.baseHp,0);assert.equal(state.outcome,false);await h.close();
   });
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();await server.close()}
