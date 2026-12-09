@@ -1,8 +1,14 @@
 import {operations} from './operations.js';
 ﻿const query=new URLSearchParams(location.search);
 export const level=query.get('level');
+export const assault=level==='assault';
+if(assault&&!/^\d{1,10}$/.test(query.get('seed')??'')){
+ query.set('seed',String(crypto.getRandomValues(new Uint32Array(1))[0]));
+ history.replaceState(null,'','?'+query);
+}
+export const runSeed=Number(query.get('seed'))>>>0;
 export const operation=Object.hasOwn(operations,level)?operations[level]:null;
-export const defense=level==='defense'||!!operation;
+export const defense=assault||level==='defense'||!!operation;
 export const visiting=query.has('join');
 export function roomLink(onJoin,onLeave,onInput,onState){
  const panel=document.getElementById('roomState'),button=document.getElementById('hostRoom');

@@ -189,5 +189,16 @@ export function createEffects(scene,ground,sound){
   smallArms(start,end);sound.burst(start,'baseGun');
   puff(start,new T.Vector3(0,.2,0),.48,.09,0xffde9a,true);
  }
- return {baseBurst,smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
+ function jet(p){
+  for(const x of [-1,1])puff(p.clone().add(new T.Vector3(x,0,0)),new T.Vector3(0,-7,0),.8,.35,0x65e5ff,true);
+ }
+ function mushroom(p){
+  impact(p,true);wave(p,12,1.2);
+  for(let i=0;i<10;i++)puff(p.clone().add(new T.Vector3(0,i*.6,0)),new T.Vector3(0,2,0),2+i*.08,2.7,0x795e54);
+  for(let i=0;i<18;i++){
+   const a=i*Math.PI/9,radial=new T.Vector3(Math.cos(a),0,Math.sin(a));
+   puff(p.clone().addScaledVector(radial,2.5).add(new T.Vector3(0,6.6,0)),radial.multiplyScalar(1.4).add(new T.Vector3(0,2,0)),3.8,3.2,i%3?0x856757:0xed994d);
+  }
+ }
+ return {jet,mushroom,baseBurst,smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
 }

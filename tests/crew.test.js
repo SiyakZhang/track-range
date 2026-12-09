@@ -13,6 +13,42 @@ function fixture(){
   step(n){for(let i=0;i<n;i++)networkTick()},
   state(){return {supportShots,joined,paired:room.paired,peerZ:buddy?.root.position.z,input:peerInput.keys,
    warm:peerCooldown,stage,wave,baseHp,done,outcome,walls:walls.map(w=>w.alive),units:enemies.map(e=>[e.hp,e.model.root.position.toArray(),e.leg,e.target===base,e.target===player,e.gas,e.turn]),friendHp:allies.map(a=>a.hp),snapshot:lastState}},
+  expedition(){
+   return {sector,seed:runSeed,skills:drivers.map(d=>Object.keys(d.skills)),quota,issued};
+  },
+  clearExpedition(){
+   const counts=[];
+   for(let zone=0;zone<3;zone++){
+    player.root.position.set(-16,1,run.sectors[zone].z);
+    advanceRun([player]);awardChoice(0,drivers[0].offers[0],zone);
+    let cleared=0;
+    for(let frame=0;frame<150&&!done&&sector===zone;frame++){
+     t+=2;advanceRun([player]);
+     for(const e of enemies)if(e.hp){e.hp=0;destroyVehicle(e.model);cleared++}
+    }
+    counts.push(cleared);
+   }
+   return {counts,outcome};
+  },
+  courier(level,timeout){
+   const driver=newDriver(),flights=[],crashes=[];
+   const client={root:new T.Group()},targets=[0,1].map(x=>({hp:2,model:{root:new T.Group()}}));
+   targets[0].model.root.position.x=5;targets[1].model.root.position.x=18;
+   driver.mark=1;driver.markUntil=4;
+   const system=createArcade({scene:new T.Scene(),ground:()=>0,box,drivers:[driver,newDriver()],prizeList:[],skill:()=>level,stack:()=>0,canSee:()=>true,
+    launch:(pos,m,target)=>{flights.push(target===targets[1]);if(!timeout)target.hp=0},crash:()=>crashes.push(1)});
+   const deadline=8+4*level;
+   for(let i=0;i<(deadline+2)*60;i++)system.update(i/60,[client,null],targets);
+   return {flights,crashes:crashes.length,visible:system.snapshot(deadline+2).drones[0]};
+  },
+  sizing(){
+   const w=dividerWalls.find(w=>w.group.position.x===0);
+   const p=w.group.position.clone().add(v(0,1,6));player.root.position.copy(p);body.setTranslation(p,true);
+   drivers[0].skills.giant=sharedXp;runVehicle(0,player,[],0,dt);
+   const tall=player.root.scale.y,width=body.collider(0).halfExtents().x,wallGone=!w.alive;
+   delete drivers[0].skills.giant;drivers[0].skills.mini=sharedXp;runVehicle(0,player,[],0,dt);
+   return {tall,width,wallGone,small:body.collider(0).halfExtents().x,reload:reloadFor(0)};
+  },
   opening(){return {sealed:dividerWalls.every(w=>w.alive),targets:enemies.filter(e=>spotted(player,e)).length,spawned:enemies.length}},
   turf(){return {grass:inGrass(player.root.position.x,player.root.position.z),z:player.root.position.z,hp}},
   incoming(){
@@ -215,6 +251,38 @@ test('LAN crew and defense objectives',async t=>{
    await p.waitForFunction(()=>!!window.probe);
    assert.equal((await p.evaluate(()=>window.probe.state())).friendHp.length,3);
    await p.close();
+  });
+  await t.test('expedition draft, marked delivery, timeout and size changes',async()=>{
+   const h=await open(origin+'?level=assault&seed=21');await step(h,2);
+   assert.equal(await h.locator('#draft button').count(),3);
+   await h.locator('#draft button').nth(1).click();await step(h,4);
+   const state=await h.evaluate(()=>window.probe.expedition());
+   assert.equal(state.skills[0].length,1);assert.equal(state.quota,6);assert.equal(state.issued,1);
+   for(const rank of [1,2,3]){
+    const result=await h.evaluate(k=>window.probe.courier(k,true),rank);
+    assert.ok(result.flights.length>0&&result.flights.every(Boolean));assert.equal(result.crashes,1);assert.equal(result.visible,false);
+   }
+   const win=await h.evaluate(()=>window.probe.courier(1,false));assert.ok(win.flights.every(Boolean));assert.equal(win.flights.length,1);assert.equal(win.crashes,0);
+   const size=await h.evaluate(()=>window.probe.sizing());assert.ok(size.wallGone&&size.tall>1&&size.small<size.width&&size.reload<2);
+   await h.close();
+  });
+  await t.test('all three finite armored reserves resolve with infantry still alive',async()=>{
+   const h=await open(origin+'?level=assault&seed=99');
+   const result=await h.evaluate(()=>window.probe.clearExpedition());
+   assert.deepEqual(result,{counts:[6,9,12],outcome:true});await h.close();
+  });
+  await t.test('expedition crew shares seed and picks separate upgrades',async()=>{
+   const h=await open(origin+'?level=assault&seed=31');await step(h,3);
+   await h.locator('#draft button').first().click();await h.locator('#hostRoom').click();
+   await h.waitForFunction(()=>document.querySelector('#invite').value);
+   const link=new URL(await h.locator('#invite').inputValue());link.host=new URL(origin).host;
+   const g=await open(link.href);await h.waitForFunction(()=>window.probe.state().joined);
+   await step(h,8);await g.waitForFunction(()=>!document.querySelector('#draft').hidden);
+   await g.locator('#draft button').first().click();await step(g,8);
+   await h.waitForFunction(()=>window.probe.expedition().skills[1].length>0);
+   await step(h,8);await g.waitForFunction(()=>document.querySelector('#draft').hidden);
+   assert.deepEqual(await h.evaluate(()=>window.probe.expedition().skills),await g.evaluate(()=>window.probe.expedition().skills));
+   assert.equal(await g.evaluate(()=>window.probe.expedition().seed),31);await g.close();await h.close();
   });
   for(const id of ['supply','relay','quarry'])await t.test('playable operation '+id,async()=>{
    const h=await open(origin+'?level='+id);await step(h,4);

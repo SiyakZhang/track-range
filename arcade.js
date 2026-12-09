@@ -1,4 +1,4 @@
-﻿import * as T from 'three';
+import * as T from 'three';
 
 export function makeBrickMaterial(){
  const canvas=document.createElement('canvas');canvas.width=512;canvas.height=384;
@@ -53,22 +53,37 @@ function token(scene,x,y,z,symbol,tint){
  const marker=new T.Sprite(new T.SpriteMaterial({map}));marker.scale.set(2,2,1);marker.position.set(x,y,z);scene.add(marker);return marker;
 }
 const fresh=()=>({active:0,ready:0,helmet:0,drone:0,next:0,notice:'',until:0});
-export function createArcade({scene,ground,box,launch,repair,canSee}){
+export function createArcade({scene,ground,box,launch,crash,repair,canSee,prizeList=prizes,drivers,skill,stack}){
  const crews=[fresh(),fresh()];
- const items=prizes.map(([kind,x,z,symbol,tint])=>({kind,x,z,marker:token(scene,x,ground(z,x)+1.65,z,symbol,tint)}));
+ const items=prizeList.map(([kind,x,z,symbol,tint])=>({kind,x,z,marker:token(scene,x,ground(z,x)+1.65,z,symbol,tint)}));
  const drones=crews.map(()=>{
   const group=new T.Group();box(0,0,0,.78,.28,.56,0x376771,group);
   box(0,-.18,-.18,.36,.26,.38,0x222d32,group);
+  box(0,-.42,0,.56,.35,.45,0xbd8150,group);box(0,-.42,0,.10,.36,.46,0xf5da9e,group);
   box(0,-.18,-.39,.21,.14,.06,0x76b9bf,group);
   group.userData.rotors=[];
   for(const x of [-.71,.71])for(const z of [-.55,.55]){
    const arm=box(x/2,.02,z/2,.92,.10,.13,0x414b4a,group);arm.rotation.y=-Math.atan2(z,x);
    box(x,.10,z,.18,.23,.18,0x677573,group);
-   const rotor=new T.Group();rotor.position.set(x,.24,z);group.add(rotor);
+   const rotor=new T.Group();rotor.name="propeller";rotor.position.set(x,.24,z);group.add(rotor);
    box(0,0,0,.85,.04,.09,0x333c3b,rotor);box(0,0,0,.09,.04,.85,0x444b46,rotor);group.userData.rotors.push(rotor);
   }
   scene.add(group);group.visible=false;return group;
  });
+ const shields=crews.map(()=>{
+  const geo=new T.IcosahedronGeometry(1,1);
+  const shell=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x59dcff,transparent:true,opacity:.15,depthWrite:false}));
+  shell.add(new T.LineSegments(new T.EdgesGeometry(geo,1),new T.LineBasicMaterial({color:0xabfaff,transparent:true,opacity:.75})));
+  scene.add(shell);shell.visible=false;return shell;
+ });
+ const wings=drones.map(d=>[1,2,3].map(()=>{const wing=d.clone();wing.scale.setScalar(.72);scene.add(wing);wing.visible=false;return wing}));
+ function display(i,model,time,shield,count){
+  const shell=shields[i];shell.visible=!!model&&shield>0;
+  if(shell.visible){shell.position.copy(model.root.position);const pulse=1+.06*Math.sin(time*13);shell.scale.set(3.1*pulse,2.4*pulse,3.25*pulse);shell.material.opacity=.13+.07*Math.cos(time*11)}
+  wings[i].forEach((wing,n)=>{wing.visible=drones[i].visible&&n<count;
+   if(wing.visible){wing.position.copy(drones[i].position);wing.position.x+=Math.cos(time+n*2)*1.8;wing.position.z+=Math.sin(time+n*2)*1.8;wing.position.y+=.5;wing.rotation.copy(drones[i].rotation);wing.children.filter(r=>r.name==="propeller").forEach((r,j)=>r.rotation.y=time*(j%2?46:-49))}
+  });
+ }
  function show(i,model,on,t,age,target){
   const drone=drones[i],wasVisible=drone.visible;drone.visible=!!model&&on;
   if(!drone.visible)return;
@@ -89,18 +104,43 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
  }
  function update(t,models,enemies){
   for(const [i,model] of models.entries()){
-   const c=crews[i];if(!model){show(i,null,false,t);continue}
+   const c=crews[i];if(!model){show(i,null,false,t);display(i,null,t,0,0);continue}
    const p=model.root.position;
    for(const item of items){
     if(!item.marker.visible||Math.hypot(item.x-p.x,item.z-p.z)>2.4)continue;
     item.marker.visible=false;c.until=t+2;
-    if(item.kind==='repair'){repair(i);c.notice='拾取维修包 · 装甲 +3'}
+    if(drivers&&['spring','engine','reload','charge'].includes(item.kind)){
+     const b=drivers[i].buff;b[item.kind]=Math.min(2,(b[item.kind]??0)+1);
+     c.notice=({spring:'弹簧腿',engine:'辣椒油门',reload:'传菜装填',charge:'快充防御'})[item.kind]+' ×'+b[item.kind];
+    }else if(item.kind==='repair'){repair(i);c.notice='拾取维修包 · 装甲 +3'}
     else if(item.kind==='helmet'){c.helmet=t+7;c.notice='拾取护盾'}
     else{if(c.drone<=t){c.liftoff=t;c.next=t+1.6}c.drone=t+48;c.notice='无人机已升空'}
    }
-   const active=c.drone>t;
-   if(!active||!c.target?.hp||c.target.model.root.position.distanceToSquared(p)>68**2)c.target=null;
-   if(active&&!c.target&&t-c.liftoff>=1.4){
+   const permanent=drivers?skill(i,'drone'):0;
+   if(permanent&&c.liftoff===undefined){c.liftoff=t;c.next=t+1.6}
+   const nearby=enemies.some(e=>e.hp&&e.model.root.position.distanceToSquared(p)<68**2);
+   const active=c.drone>t||permanent>0&&(nearby||!!c.deadline);
+   c.wingCount=permanent?permanent-1+Number(c.drone>t):0;
+   const tagged=drivers?.find(d=>d.mark>=0&&d.markUntil>t&&enemies[d.mark]?.hp);
+   if(drivers){
+    const drone=drones[i];
+    if(c.falling){
+     drone.position.y-=.23;drone.rotation.z+=.11;
+     if(drone.position.y<=ground(drone.position.z,drone.position.x)+.3){crash(drone.position);c.falling=false;drone.visible=false}
+     display(i,model,t,c.active-t,0);continue;
+    }
+    if(t<(c.replaceAt??0)){drone.visible=false;display(i,model,t,c.active-t,0);continue}
+    if(c.deadline&&(t>=c.deadline||!active||(c.target&&!c.target.hp))){
+     c.falling=t>=c.deadline||!active;c.replaceAt=t+17-3*Math.max(1,permanent);
+     c.notice=c.falling?'订单超时 · 无人机坠落':'订单已签收 · 换机中';c.until=t+2;
+     c.target=null;c.dispatched=false;c.deadline=0;c.liftoff=undefined;drone.visible=c.falling;
+     display(i,model,t,c.active-t,0);continue;
+    }
+    if(active&&!c.deadline){c.liftoff=t;c.deadline=t+8+4*Math.max(1,permanent);c.next=t+1.6}
+   }
+   if(active&&!c.dispatched&&tagged&&enemies[tagged.mark]?.hp>0&&enemies[tagged.mark].model.root.position.distanceToSquared(p)<68**2)c.target=enemies[tagged.mark];
+   if(!active||!c.target?.hp||(!drivers&&c.target.model.root.position.distanceToSquared(p)>68**2))c.target=null;
+   if(active&&!c.target&&t-c.liftoff>=(drivers?2.4:1.4)){
     let nearest=68**2;
     for(const enemy of enemies){
      const d=enemy.model.root.position.distanceToSquared(p);
@@ -108,15 +148,18 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
     }
    }
    show(i,model,active,t,t-(c.liftoff??t),c.target);
+   display(i,model,t,c.active-t,c.wingCount);
    if(c.target&&t>=c.next){
     const origin=drones[i].position,below=c.target.model.root.position;
     if(Math.hypot(origin.x-below.x,origin.z-below.z)<1&&origin.y>below.y+10&&canSee(origin,c.target,model)){
-     launch(origin,model);c.next=t+1.8;
+     c.dispatched=true;launch(origin,model,drivers?c.target:null);
+     if(c.wingCount&&drivers){const wing=wings[i][(c.sorties??0)%c.wingCount];launch(wing.position,model,c.target);c.sorties=(c.sorties??0)+1}
+     c.next=t+(drivers?4.4-.45*Math.max(1,permanent):1.8);
     }
    }
   }
  }
- function activate(i,t){const c=crews[i];if(t>=c.ready){c.active=t+1.4;c.ready=t+6}}
+ function activate(i,t){const c=crews[i];if(t>=c.ready){c.active=t+1.4;c.ready=t+6/(1+.22*(drivers?stack(i,'charge'):0))}}
  function protect(i,t){
   const c=crews[i];if(c.helmet>t&&c.active<=t)return 'helmet';
   if(c.active<=t)return false;
@@ -124,14 +167,14 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
  }
  function hud(i,t,warn,grass){
   const c=crews[i],left=end=>Math.ceil(end-t)+'秒';
-  return [warn?'⚠ 来弹预警':'',c.active>t?'主动防御已展开':c.ready>t?'主动防御 '+left(c.ready):'E 主动防御',grass?'草丛内':'',c.helmet>t?'护盾 '+left(c.helmet):'',c.drone>t?'无人机 '+left(c.drone):'',c.until>t?c.notice:''].filter(Boolean).join(' · ');
+  return [warn?'⚠ 来弹预警':'',c.active>t?'主动防御已展开':c.ready>t?'主动防御 '+left(c.ready):'E 主动防御',grass?'草丛内':'',c.helmet>t?'护盾 '+left(c.helmet):'',c.deadline?'派送倒计时 '+left(c.deadline):c.replaceAt>t?'换机 '+left(c.replaceAt):c.drone>t?'无人机 '+left(c.drone):'',c.until>t?c.notice:''].filter(Boolean).join(' · ');
  }
- function snapshot(t){return {t,items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible),poses:drones.map(d=>[...d.position.toArray(),d.rotation.x,d.rotation.z])}}
- function receive(s){
+ function snapshot(t){return {t,shields:crews.map(c=>Math.max(0,c.active-t)),wings:crews.map(c=>c.wingCount??0),items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible),poses:drones.map(d=>[...d.position.toArray(),d.rotation.x,d.rotation.z])}}
+ function receive(s,models=[]){
   items.forEach((a,i)=>a.marker.visible=s.items[i]);
   drones.forEach((d,i)=>{
-   d.visible=s.drones[i];if(!d.visible)return;
-   const pose=s.poses[i];d.position.fromArray(pose);d.rotation.set(pose[3],0,pose[4]);
+   d.visible=s.drones[i];display(i,models[i],s.t,s.shields[i],s.wings[i]);if(!d.visible)return;
+   const pose=s.poses[i];d.position.fromArray(pose);d.rotation.set(pose[3],0,pose[4]);display(i,models[i],s.t,s.shields[i],s.wings[i]);
    d.userData.rotors.forEach((r,n)=>r.rotation.y=s.t*(n%2?46:-49));
   });
  }

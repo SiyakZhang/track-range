@@ -1,7 +1,7 @@
-﻿import * as T from 'three';
+import * as T from 'three';
 
 // Squads share their simulation with the host. Their bodies never obstruct a barrel.
-export function createInfantry(scene,box,ground,clear,walkable,flash,route){
+export function createInfantry(scene,box,ground,clear,walkable,flash,route,front=()=>0){
  const troops=[];
  const rearPads=[[-44,-72],[-32,-84],[-18,-72],[-8,-84],[0,-72],[16,-84],[25,-73],[37,-88],[46,-70],[56,-88]];
 
@@ -18,7 +18,8 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
   troops.push({friendly,root,legs,home:x,spawnZ:z,path:[],planAt:0,leg:0,hp:2,delay:i*.28,fallen:0});
  }
  const dir=new T.Vector3(),local=new T.Vector3();
- function down(u){u.hp=0;u.fallen=0;u.root.rotation.z=1.45;u.root.position.y=ground(u.root.position.z,u.root.position.x)+.18}
+ let kills=0;
+ function down(u){if(!u.friendly)kills++;u.hp=0;u.fallen=0;u.root.rotation.z=1.45;u.root.position.y=ground(u.root.position.z,u.root.position.x)+.18}
  function update(t,dt,vehicles,players=[]){
   for(const [i,u] of troops.entries()){
    const p=u.root.position;
@@ -28,7 +29,8 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
     const pads=u.friendly?[[u.home,u.spawnZ],[-22,u.spawnZ],[22,u.spawnZ]]:rearPads;
     let spawn=null;
     for(let k=0;k<pads.length;k++){
-     const [x,z]=pads[(k+(u.friendly?0:i-6))%pads.length];
+     const [x,baseZ]=pads[(k+(u.friendly?0:i-6))%pads.length];
+     const z=baseZ+front();
      if(!walkable(x,z)||vehicles.some(m=>Math.hypot(m.root.position.x-x,m.root.position.z-z)<3))continue;
      if(!u.friendly&&players.some(m=>Math.hypot(m.root.position.x-x,m.root.position.z-z)<30))continue;
      if(troops.some(a=>a.hp&&Math.hypot(a.root.position.x-x,a.root.position.z-z)<1.2))continue;
@@ -52,7 +54,7 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
     const rival=rivals[0]?.root.position;
     u.path=rival?route(p,rival.x,rival.z):[];
     if(!u.path.length){
-     const x=[-28,0,28][(i+u.leg++)%3],z=u.friendly?8:-20;
+     const x=[-28,0,28][(i+u.leg++)%3],z=front()+(u.friendly?8:-20);
      u.path=route(p,x,z);
     }
    }
@@ -101,5 +103,5 @@ export function createInfantry(scene,box,ground,clear,walkable,flash,route){
   const u=troops[i];u.hp=hp;u.root.visible=visible;u.root.rotation.set(0,yaw,hp?0:1.45);u.root.position.set(x,ground(z,x)+(hp?0:.18),z);
   u.legs.forEach((leg,k)=>leg.rotation.x=hp?Math.sin(t*8+i+k*Math.PI)*.35:0);
  })}
- return {damage(u){if(u.hp>0&&--u.hp===0)down(u)},update,rayHit,strike,blast,snapshot,receive,troops};
+ return {takeKills(){const n=kills;kills=0;return n},damage(u){if(u.hp>0&&--u.hp===0)down(u)},update,rayHit,strike,blast,snapshot,receive,troops};
 }

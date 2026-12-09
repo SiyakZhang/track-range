@@ -35,11 +35,11 @@ export const approaches=[
  [[36,-90],[27,-71],[39,-49],[29,-29],[40,-9],[20,12]]
 ];
 // Four-way navigation around expanded static colliders leaves room for the tracks.
-export function makeNavigator(obstacles){
+export function makeNavigator(obstacles,bounds=field){
  const cell=4;
- const blocked=(x,z)=>Math.abs(x)>field.half-4||z<field.north+4||z>field.south-4||obstacles.some(b=>Math.abs(x-b.x)<b.w/2+2&&Math.abs(z-b.z)<b.d/2+2);
+ const blocked=(x,z)=>Math.abs(x)>bounds.half-4||z<bounds.north+4||z>bounds.south-4||obstacles.some(b=>Math.abs(x-b.x)<b.w/2+2&&Math.abs(z-b.z)<b.d/2+2);
  const nodes=[];
- for(let z=field.north+4;z<=field.south-4;z+=cell)for(let x=4-field.half;x<=field.half-4;x+=cell)if(!blocked(x,z))nodes.push({x,z,edges:[]});
+ for(let z=bounds.north+4;z<=bounds.south-4;z+=cell)for(let x=4-bounds.half;x<=bounds.half-4;x+=cell)if(!blocked(x,z))nodes.push({x,z,edges:[]});
  const index=new Map(nodes.map(n=>[n.x+','+n.z,n]));
  for(const n of nodes)for(const [dx,dz] of [[4,0],[-4,0],[0,4],[0,-4],[4,4],[-4,4],[4,-4],[-4,-4]]){
   const other=index.get((n.x+dx)+','+(n.z+dz));
