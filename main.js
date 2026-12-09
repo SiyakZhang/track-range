@@ -180,7 +180,7 @@ function spawnEnemy(x,z,i,ally=false){
 }
 if(defense){spawnEnemy(-10,1,0,true);spawnEnemy(16,8,1,true)}
 if(!defense){spawnEnemy(-7,-62,0);spawnEnemy(7,-72,1)}
-const playerMaxHp=8;
+const playerMaxHp=7;
 const keys=new Set();let heading=0,elevation=-.21,stage=0,hp=playerMaxHp,cooldown=0,t=0,locked=null,done=false,fire=false;
 const sound=battlefieldAudio(camera);
 const effects=createEffects(scene,ground,sound);
@@ -190,7 +190,7 @@ const shellGeo=new T.LatheGeometry([[0,-.21],[.068,-.21],[.075,-.13],[.067,.095]
 const tracerGeometry=new T.CylinderGeometry(.019,.004,1.25,8);
 const tracerMaterial=new T.MeshBasicMaterial({color:0xffdf9a,transparent:true,opacity:.73,depthWrite:false});
 const reloadSeconds=2;
-let buddy=null,peerHp=8,peerCooldown=0,peerBlocked=false,joined=false;
+let buddy=null,peerHp=playerMaxHp,peerCooldown=0,peerBlocked=false,joined=false;
 let peerInput={keys:[],heading:0,elevation:-.21,fire:false,yaw:28,pitch:13},lastInput=0;
 const peerAnchor=v(5,1,20);
 let outcome=null,lastState=null,events=[],netClock=0,peerMarker=null,peerImpact=null;
@@ -218,7 +218,7 @@ function startBuddy(){
  const p=hp>0?player.root.position:v(0,1,20);
  chassis(buddy,T.MathUtils.clamp(p.x+5,-26,26),ground(p.z)+1.2,p.z);
  buddy.barrel=world.createCollider(R.ColliderDesc.cuboid(.105,.105,barrelLength/2).setDensity(0),buddy.rigid);
- syncBarrelCollider(buddy,buddy.barrel);peerHp=8;peerCooldown=0;peerAnchor.copy(buddy.root.position);
+ syncBarrelCollider(buddy,buddy.barrel);peerHp=playerMaxHp;peerCooldown=0;peerAnchor.copy(buddy.root.position);
 }
 function notifyFx(kind,p,d){if(joined&&!visiting)events.push([kind,p.toArray(),d?.toArray()])}
 
@@ -539,18 +539,29 @@ function ai(){
   const m=e.model,origin=m.gun.getWorldPosition(v());
   const point=target.root?target.root.position:target===base?base.position:target.group.position.clone().add(v(0,1,0));
   const delta=point.clone().sub(origin),range=delta.length(),dir=delta.normalize();
-  const local=dir.clone().applyQuaternion(m.root.quaternion.clone().invert());
+  const imperfect=!e.ally&&!!target.rigid;
+  const aimed=dir.clone();
+  if(imperfect){
+   if(e.aimTarget!==target){
+    e.aimTarget=target;
+    // Hold one error for this shot so the turret settles rather than jittering.
+    const spread=.065+.025*Math.min(1,Math.abs(e.gas));
+    e.aimAcross=(random()*2-1)*spread;e.aimHigh=(random()*2-1)*spread*.65;
+   }
+   aimed.addScaledVector(v(-dir.z,0,dir.x),e.aimAcross);aimed.y+=e.aimHigh;aimed.normalize();
+  }
+  const local=aimed.clone().applyQuaternion(m.root.quaternion.clone().invert());
   m.turret.rotation.y=approach(m.turret.rotation.y,Math.atan2(-local.x,-local.z),dt*.68);
   m.gun.rotation.x=approach(m.gun.rotation.x,T.MathUtils.clamp(Math.asin(local.y),-.32,.64),dt*.30);
   const bore=v(0,0,-1).applyQuaternion(m.gun.getWorldQuaternion(new T.Quaternion()));
-  const hit=world.castRay(new R.Ray(origin,bore),range+3,true,undefined,undefined,undefined,m.rigid);
+  const hit=world.castRay(new R.Ray(origin,imperfect?dir:bore),range+3,true,undefined,undefined,undefined,m.rigid);
   const clear=target.rigid?hit?.collider.parent()?.handle===target.rigid.handle:hit?.collider.handle===(target.collider??base?.userData.collider)?.handle;
-  if(e.cooldown<=0&&clear&&bore.dot(dir)>.998){
+  if(e.cooldown<=0&&clear&&bore.dot(aimed)>.998){
    if(defense&&!e.ally&&(target===player||target===buddy)){
     if(e.warning!==target){e.warning=target;e.fireAfter=t+.8}
     if(t<e.fireAfter)continue;
    }
-   shot(m.gun.localToWorld(v(0,0,-barrelLength)),bore,e.ally,m);shells.at(-1).warnTarget=e.warning;e.warning=null;e.cooldown=e.ally?7.8:5.5+i%3;
+   shot(m.gun.localToWorld(v(0,0,-barrelLength)),bore,e.ally,m);shells.at(-1).warnTarget=e.warning;e.warning=null;e.aimTarget=null;e.cooldown=e.ally?7.8:imperfect?2.7+random()*1.2:5.5+i%3;
   }else e.warning=null;
  }
 }
@@ -567,6 +578,13 @@ const tasks=['击碎前方三面砖墙','沿坡道穿过第一道门架','击破
 let previousYaw=0,previousPitch=0;
 function atGate(z){
  return [hp>0?player:null,joined&&peerHp>0?buddy:null].some(m=>m&&m.root.position.z<=z&&Math.abs(m.root.position.x)<8);
+}
+function damageSmoke(){
+ if(done)return;
+ const emit=(model,health,max)=>{if(model&&health>0&&health<=max*.5&&model.root.visible)effects.damageSmoke(model,health/max,dt)};
+ emit(player,visiting?lastState?.host?.[4]:hp,playerMaxHp);
+ emit(buddy,visiting?lastState?.peerHp:peerHp,playerMaxHp);
+ for(const e of enemies)emit(e.model,e.hp,2);
 }
 function tick(){
  effects.update(dt);if(done)return;t+=dt;cooldown=cooldown<=dt+1e-8?0:cooldown-dt;
@@ -667,8 +685,8 @@ function receiveState(s){
   if(kind==='impact')effects.impact(v().fromArray(p));
  }
  $('mission').textContent=s.mission;
- $('status').textContent='装甲 '+s.peerHp+'/8　｜　'+(s.peerCooldown>0?'装填 '+s.peerCooldown.toFixed(1)+' s':'就绪')+(s.peerBlocked?'　炮管受阻':'')+(s.notice?'　'+s.notice:'');
- $('dashboard').textContent='2 号车　｜　炮管 '+((s.peer?.[3]??0)/rad).toFixed(1)+'°　｜　队友装甲 '+(s.host?.[4]??0)+'/8';
+ $('status').textContent='装甲 '+s.peerHp+'/'+playerMaxHp+'　｜　'+(s.peerCooldown>0?'装填 '+s.peerCooldown.toFixed(1)+' s':'就绪')+(s.peerBlocked?'　炮管受阻':'')+(s.notice?'　'+s.notice:'');
+ $('dashboard').textContent='2 号车　｜　炮管 '+((s.peer?.[3]??0)/rad).toFixed(1)+'°　｜　队友装甲 '+(s.host?.[4]??0)+'/'+playerMaxHp;
  if(s.outcome!==null&&!done)finish(s.outcome);
 }
 const room=roomLink(startBuddy,()=>{
@@ -694,6 +712,7 @@ function guestTick(){
 }
 function networkTick(){
  if(visiting)guestTick();else tick();
+ damageSmoke();
  if(++netClock%3!==0||!room.paired)return;
  if(visiting)room.send({type:'input',defensePress,keys:[...keys],heading,elevation,fire,yaw:+$('yaw').value,pitch:+$('pitch').value});
  else broadcast();
@@ -737,7 +756,7 @@ renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));l
  }
  drawRadar({grass:defense?grassTiles:[],walls,base,local,friends:[...allies.filter(a=>a.hp>0).map(a=>a.model),visiting?player:buddy],
   foes:enemies.filter(e=>local&&e.model.root.position.distanceTo(local.root.position)<62&&spotted(local,e)).map(e=>e.model)});
- $('status').style.setProperty('--armor',((visiting?lastState?.peerHp??8:hp)/8*100)+'%');
+ $('status').style.setProperty('--armor',((visiting?lastState?.peerHp??playerMaxHp:hp)/playerMaxHp*100)+'%');
  const loading=visiting?lastState?.peerCooldown??0:cooldown;
  $('bore').style.borderColor=loading>0?'#ffc777':'#e1ffe4';
  $('status').style.setProperty('--loaded',((1-loading/reloadSeconds)*100)+'%');

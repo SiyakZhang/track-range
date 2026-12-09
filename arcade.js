@@ -69,10 +69,11 @@ export function createArcade({scene,ground,box,launch,repair}){
   }
   scene.add(group);group.visible=false;return group;
  });
- function show(i,model,on,t){
+ function show(i,model,on,t,age){
   const drone=drones[i],wasVisible=drone.visible;drone.visible=!!model&&on;
   if(!drone.visible)return;
-  const dest=new T.Vector3(i?-2:2,3.65+.16*Math.sin(t*2),1.3).applyQuaternion(model.root.quaternion).add(model.root.position);
+  const lift=T.MathUtils.smoothstep(age,0,1.4);
+  const dest=new T.Vector3((i?-2:2)*lift,1.05+lift*(2.60+.16*Math.sin(t*2)),1.3).applyQuaternion(model.root.quaternion).add(model.root.position);
   const elapsed=Math.max(0,t-(drone.userData.time??t));drone.userData.time=t;
   if(wasVisible)drone.position.lerp(dest,1-Math.exp(-elapsed*4));else drone.position.copy(dest);
   drone.rotation.z=T.MathUtils.clamp((drone.position.x-dest.x)*.16,-.23,.23);
@@ -88,9 +89,9 @@ export function createArcade({scene,ground,box,launch,repair}){
     item.marker.visible=false;c.until=t+2;
     if(item.kind==='repair'){repair(i);c.notice='拾取维修包 · 装甲 +3'}
     else if(item.kind==='helmet'){c.helmet=t+7;c.notice='拾取护盾'}
-    else{c.drone=t+18;c.next=t;c.notice='无人机已升空'}
+    else{if(c.drone<=t){c.liftoff=t;c.next=t+1.6}c.drone=t+18;c.notice='无人机已升空'}
    }
-   show(i,model,c.drone>t,t);
+   show(i,model,c.drone>t,t,t-(c.liftoff??t));
    if(c.drone>t&&t>=c.next){
     let nearest=null,dist=22**2;
     for(const e of enemies){if(e.hp<=0)continue;const d=e.model.root.position.distanceToSquared(p);if(d<dist){nearest=e;dist=d}}
@@ -108,7 +109,7 @@ export function createArcade({scene,ground,box,launch,repair}){
   const c=crews[i],left=end=>Math.ceil(end-t)+'秒';
   return [warn?'⚠ 来弹预警':'',c.active>t?'主动防御已展开':c.ready>t?'主动防御 '+left(c.ready):'E 主动防御',grass?'草丛内':'',c.helmet>t?'护盾 '+left(c.helmet):'',c.drone>t?'无人机 '+left(c.drone):'',c.until>t?c.notice:''].filter(Boolean).join(' · ');
  }
- function snapshot(t){return {t,items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible)}}
- function receive(s,models){items.forEach((a,i)=>a.marker.visible=s.items[i]);models.forEach((m,i)=>show(i,m,s.drones[i],s.t))}
+ function snapshot(t){return {t,items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible),flightAge:crews.map(c=>t-(c.liftoff??t))}}
+ function receive(s,models){items.forEach((a,i)=>a.marker.visible=s.items[i]);models.forEach((m,i)=>show(i,m,s.drones[i],s.t,s.flightAge[i]))}
  return {parryReady:(i,t)=>crews[i].active>t,update,activate,protect,hud,snapshot,receive,resetPeer(){crews[1]=fresh()}};
 }

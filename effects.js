@@ -173,5 +173,12 @@ export function createEffects(scene,ground,sound){
   puff(p,dir.clone().multiplyScalar(2),.48,.11,0xffd193,true);
   puff(p,dir.clone(),.25,.32,0xa5a19a);
  }
- return {impact,wreck,update,rubble,parry,droneFlash,flash:blast};
+ function damageSmoke(model,fraction,dt){
+  model.smokeDelay=(model.smokeDelay??0)-dt;
+  if(model.smokeDelay>0)return;
+  model.smokeDelay=.16+fraction*.48;
+  const start=model.root.localToWorld(new T.Vector3(.55,.9,1.35));
+  puff(start,new T.Vector3(.25,1.8,.12),.43+(1-fraction)*.34,1.45,fraction<.3?0x393939:0x686764);
+ }
+ return {damageSmoke,impact,wreck,update,rubble,parry,droneFlash,flash:blast};
 }

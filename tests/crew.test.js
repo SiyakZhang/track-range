@@ -79,6 +79,40 @@ function fixture(){
    }
    return {end:player.root.position.z,rollback,middleSpeed,pitch,maxAirborne};
   },
+  droneSortie(){
+   body.setTranslation(v(8,1,16),true);spawnEnemy(8,24,0);world.step();syncVehicle(player);
+   const enemy=enemies[0],drone=scene.children.find(o=>o.userData.rotors);
+   let launchHeight=null,launchFrame=-1,hitFrame=-1;
+   const flash=effects.droneFlash;effects.droneFlash=(p,d)=>{launchHeight=p.y;return flash(p,d)};
+   arcade.update(0,[player,null],enemies);const deck=drone.position.y;
+   for(let frame=1;frame<=125;frame++){
+    t=frame*dt;arcade.update(t,[player,null],enemies);
+    if(launchHeight!==null&&launchFrame<0)launchFrame=frame;
+    projectiles();if(enemy.hp<2){hitFrame=frame;break}
+   }
+   return {deck,launchHeight,launchFrame,hitFrame};
+  },
+  aimTrial(){
+   const shooter=enemies[0],m=shooter.model;
+   function park(model,z){
+    model.rigid.setTranslation(v(-12,ground(z)+.88,z),true);
+    model.rigid.setRotation(new T.Quaternion(),true);model.rigid.setLinvel(v(),true);
+   }
+   park(player,-102);park(m,-72);world.step();syncVehicle(player);syncVehicle(m);
+   shooter.target=player;shooter.cooldown=0;
+   let fired=0,hits=0;
+   const prev=shot;shot=(...args)=>{if(args[3]===m)fired++;return prev(...args)};
+   for(let i=0;i<60*110;i++){
+    t+=dt;ai();const before=hp;projectiles();if(hp<before){hits++;hp=playerMaxHp}
+    effects.update(dt);
+   }
+   return {fired,hits};
+  },
+  smokeCheck(){
+   hp=playerMaxHp;damageSmoke();const full=player.smokeDelay??0;
+   hp=3;damageSmoke();const low=player.smokeDelay;
+   hp=6;damageSmoke();return {full,low,afterRepair:player.smokeDelay};
+  },
   slopeStop(){
    body.setTranslation(v(0,ground(-25)+.88,-25),true);keys.add('Space');
    for(let i=0;i<120;i++)tick();
@@ -185,6 +219,17 @@ test('LAN crew and defense objectives',async t=>{
    const h=await open(origin+'?level=trial');const run=await h.evaluate(r=>window.probe.climb(r),rolling);
    assert.ok(run.end<=-48&&run.rollback<1&&run.maxAirborne<6,JSON.stringify(run));
    assert.ok(run.pitch>.12&&run.pitch<.4);await h.close();
+  });
+  await t.test('drone lifts off before firing and its round takes time to hit',async()=>{
+   const h=await open(origin+'?level=defense');const flight=await h.evaluate(()=>window.probe.droneSortie());
+   assert.ok(flight.launchHeight-flight.deck>1.8&&flight.launchFrame>=90&&flight.hitFrame>flight.launchFrame,JSON.stringify(flight));await h.close();
+  });
+  await t.test('AI fires both hits and physical misses, and smoke stops after repair',async()=>{
+   const h=await open(origin+'?level=trial');
+   const smoke=await h.evaluate(()=>window.probe.smokeCheck());
+   assert.equal(smoke.full,0);assert.ok(smoke.low>0);assert.equal(smoke.afterRepair,smoke.low);
+   const sample=await h.evaluate(()=>window.probe.aimTrial());
+   assert.ok(sample.fired>=25&&sample.hits>0&&sample.hits<sample.fired,JSON.stringify(sample));await h.close();
   });
   await t.test('brake holds on the training slope',async()=>{
    const h=await open(origin+'?level=trial');
