@@ -1,4 +1,6 @@
-﻿import * as T from 'three';
+﻿import { buildTank, animateTracks, wheelStations } from './vehicle.js';
+import { createTracks } from './impressions.js';
+import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
 await R.init();
 const $ = id => document.getElementById(id);
@@ -67,42 +69,14 @@ for(const x of [-6,0,6]){
  const collider=world.createCollider(R.ColliderDesc.cuboid(2.2,1.2,.44).setTranslation(x,1.2,-4));
  walls.push({group,collider,alive:true});
 }
-function tank(color){
- const root=new T.Group();scene.add(root);
- box(0,0,0,2.8,.85,4.4,color,root);
- const wheels=[],pads=[];
- for(const side of [-1,1]){
-  box(side*1.38,-.28,0,.58,.65,4.5,0x393e39,root);
-  for(let i=0;i<6;i++){
-   const wheel=mesh(new T.CylinderGeometry(.39,.39,.64,12),0x626455,side*1.39,-.31,-1.8+i*.72,root);
-   wheel.rotation.z=Math.PI/2;
-   box(0,side*-.33,0,.13,.04,.54,0x999780,wheel);wheels.push(wheel);
-  }
-  for(let i=0;i<24;i++)pads.push(box(side*1.4,0,0,.73,.14,.24,0x42453c,root));
- }
- const turret=new T.Group();turret.position.y=.65;root.add(turret);
- mesh(new T.CylinderGeometry(.91,1.25,.77,8),color,0,.05,0,turret);
- box(-.32,.5,.17,.75,.15,.85,0x444f42,turret);
- const gun=new T.Group();gun.position.set(0,.14,-.7);turret.add(gun);
- box(0,0,-1.35,.23,.24,2.7,0x50574b,gun);box(0,0,-2.56,.34,.36,.48,color,gun);
- return {root,turret,gun,wheels,pads,phase:[0,0]};
-}
-function tracks(model,left,right){
- for(let s=0;s<2;s++){
-  const distance=[left,right][s]*dt;model.phase[s]+=distance;
-  for(let i=0;i<6;i++)model.wheels[s*6+i].rotateY(-distance/.39);
-  for(let i=0;i<24;i++){
-   const a=(i/24+model.phase[s]/10)*Math.PI*2,p=model.pads[s*24+i];
-   p.position.z=2.17*Math.max(-1,Math.min(1,1.35*Math.sin(a)));
-   p.position.y=-.28+.43*Math.cos(a);p.rotation.x=Math.atan2(.43*Math.sin(a),2.17*Math.cos(a));
-  }
- }
-}
-const player=tank(0x6b7754);
+const printTracks=createTracks(scene,ground);
+const tank=color=>buildTank(scene,color);
+const tracks=(model,left,right)=>animateTracks(model,left,right,dt);
+const player=tank(0x817c57);
 const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0,1.2,20).setAngularDamping(.9).setLinearDamping(.12));
 world.createCollider(R.ColliderDesc.cuboid(1.4,.4,2.13).setMass(10).setFriction(.35),body);
 const enemies=[-7,7].map((x,i)=>{
- const model=tank(0xa1533f);const z=-62-i*10;
+ const model=tank(0x867058);const z=-62-i*10;
  model.root.position.set(x,ground(z)+.83,z);
  const collider=world.createCollider(R.ColliderDesc.cuboid(1.65,1.05,2.3).setTranslation(x,ground(z)+1,z));
  return {model,collider,x,z,hp:2,cooldown:2+i,dx:0};
@@ -145,32 +119,54 @@ function projectiles(){
  for(let i=debris.length-1;i>=0;i--){const d=debris[i];d.vel.y-=16*dt;d.obj.position.addScaledVector(d.vel,dt);if((d.life-=dt)<0){scene.remove(d.obj);debris.splice(i,1)}}
 }
 const rad=Math.PI/180;
+let throttle=0, steering=0;
 function drive(){
  const pos=body.translation(),rot=new T.Quaternion().copy(body.rotation());
  const up=v(0,1,0).applyQuaternion(rot),forward=v(0,0,-1).applyQuaternion(rot),side=v(1,0,0).applyQuaternion(rot);
  const gas=Number(keys.has('KeyW'))-Number(keys.has('KeyS')),turn=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
  const speed=v().copy(body.linvel()).dot(forward);
- for(const sign of [-1,1])for(const z of [-1.55,0,1.55]){
-  const point=v(sign*1.24,0,z).applyQuaternion(rot).add(pos),rayDir=up.clone().negate();
-  const hit=world.castRay(new R.Ray(point,rayDir),1.18,true,undefined,undefined,undefined,body);
+ const brake=keys.has('Space');
+ const reversing=gas*speed<-.35;
+ throttle=T.MathUtils.damp(throttle,gas,brake||reversing?6:2.6,dt);
+ steering=T.MathUtils.damp(steering,turn,4,dt);
+ const yawRate=v().copy(body.angvel()).dot(up);
+ const targetYaw=-steering*(1.22/(1+Math.abs(speed)*.10));
+ const touches=[false,false], impulses=[];
+ for(let s=0;s<2;s++)for(const [i,z] of wheelStations.entries()){
+  const sign=s?1:-1;
+  const point=v(sign*1.36,0,z).applyQuaternion(rot).add(pos);
+  const hit=world.castRay(new R.Ray(point,up.clone().negate()),1.2,true,undefined,undefined,undefined,body);
+  const wheel=player.wheels[s*wheelStations.length+i];
+  wheel.position.y=T.MathUtils.clamp(.34-(hit?.timeOfImpact??1.2),-.78,-.18);
   if(!hit)continue;
-  const vel=v().copy(body.velocityAtPoint(point)),spring=T.MathUtils.clamp((1.08-hit.timeOfImpact)*115-vel.dot(up)*12,0,78);
-  const brake=keys.has('Space'),desired=brake?0:gas*(gas<0?6:12)-sign*turn*4.4;
-  const traction=T.MathUtils.clamp((desired-vel.dot(forward))*(brake?8:gas||turn?3:.65),-16,16);
-  const impulse=up.clone().multiplyScalar(spring).addScaledVector(forward,traction).addScaledVector(side,T.MathUtils.clamp(-vel.dot(side)*8,-18,18)).multiplyScalar(dt);
-  body.applyImpulseAtPoint(impulse,point,true);
+  const vel=v().copy(body.velocityAtPoint(point));
+  const load=T.MathUtils.clamp((1.08-hit.timeOfImpact)*51-vel.dot(up)*5.8,0,38);
+  if(load<=0)continue;
+  touches[s]=true;
+  const localSpeed=vel.dot(forward);
+  const limit=throttle<0?5:12;
+  const power=throttle*6.8*Math.max(0,1-Math.abs(speed)/limit);
+  const rolling=-T.MathUtils.clamp(localSpeed*.22,-1,1);
+  const longitudinal=brake||reversing?-localSpeed*3:power+rolling;
+  const differential=sign*(targetYaw-yawRate)*4.8;
+  const force=forward.clone().multiplyScalar(longitudinal+differential)
+   .addScaledVector(side,-vel.dot(side)*2.9).clampLength(0,load*.86);
+  impulses.push([force.addScaledVector(up,load).multiplyScalar(dt),point]);
  }
+ for(const [impulse,point] of impulses)body.applyImpulseAtPoint(impulse,point,true);
  world.step();player.root.position.copy(body.translation());player.root.quaternion.copy(body.rotation());
- const twist=v().copy(body.angvel()).dot(up);
- tracks(player,speed+twist*1.24,speed-twist*1.24);
+ tracks(player,speed-yawRate*1.36,speed+yawRate*1.36);
+ printTracks(player,touches);
  return speed;
 }
 function approach(a,b,step){return a+T.MathUtils.clamp(Math.atan2(Math.sin(b-a),Math.cos(b-a)),-step,step)}
 let leadPoint=null;
+const cameraAnchor=v(0,1.2,20);
 function aim(){
  const p=player.root.position;
  const dir=v(-Math.sin(heading)*Math.cos(elevation),Math.sin(elevation),-Math.cos(heading)*Math.cos(elevation));
- camera.position.copy(p).add(v(Math.sin(heading)*8,4.2,Math.cos(heading)*8));
+ cameraAnchor.lerp(p,1-Math.exp(-dt*8));
+ camera.position.copy(cameraAnchor).add(v(Math.sin(heading)*8,4.2,Math.cos(heading)*8));
  camera.lookAt(camera.position.clone().add(dir));camera.updateMatrixWorld();
  const hit=world.castRay(new R.Ray(camera.position,dir),145,true,undefined,undefined,undefined,body);
  const aimPoint=camera.position.clone().addScaledVector(dir,hit?.timeOfImpact??110);
@@ -183,6 +179,20 @@ function aim(){
  player.gun.rotation.x=approach(player.gun.rotation.x,T.MathUtils.clamp(el,-.32,.64),+$('pitch').value*rad*dt);
  const muzzle=player.gun.localToWorld(v(0,0,-2.85)),bore=v(0,0,-1).applyQuaternion(player.gun.getWorldQuaternion(new T.Quaternion()));
  if(fire&&cooldown<=0){shot(muzzle,bore.clone(),true);cooldown=.65}
+ if(stage===0){
+  const preview=muzzle.clone(),velocity=bore.clone().multiplyScalar(43);
+  let contact=null;
+  for(let step=0;step<75&&!contact;step++){
+   const interval=dt*4;
+   const delta=velocity.clone().multiplyScalar(interval);
+   delta.y-=3*dt*dt*10;
+   velocity.y-=3*interval;
+   const dir=delta.clone().normalize();
+   contact=world.castRay(new R.Ray(preview,dir),delta.length(),true,undefined,undefined,undefined,body);
+   preview.addScaledVector(dir,contact?.timeOfImpact??delta.length());
+  }
+  if(contact)place('impact',preview);else $('impact').hidden=true;
+ }else $('impact').hidden=true;
  place('bore',muzzle.addScaledVector(bore,Math.max(6,hit?.timeOfImpact??60)));
  if(leadPoint)place('lead',leadPoint);else $('lead').hidden=true;
 }
@@ -192,7 +202,7 @@ function ai(){
   if(e.hp<=0)continue;
   const x=e.x+Math.sin(t*.46+i)*5;e.dx=Math.cos(t*.46+i)*2.3;
   const root=e.model.root;root.position.x=x;e.collider.setTranslation(v(x,root.position.y+.17,e.z));
-  root.rotation.y=e.dx>0?-Math.PI/2:Math.PI/2;tracks(e.model,Math.abs(e.dx),Math.abs(e.dx));
+  root.rotation.y=-Math.PI/2;tracks(e.model,e.dx,e.dx);printTracks(e.model,[true,true]);
   const diff=player.root.position.clone().sub(root.position);
   e.model.turret.rotation.y=approach(e.model.turret.rotation.y,Math.atan2(-diff.x,-diff.z)-root.rotation.y,dt*1.4);
   if((e.cooldown-=dt)<=0&&diff.length()<47){
@@ -218,7 +228,7 @@ function tick(){
  if(p.y< -5)finish(false);
  $('mission').textContent=(stage+1)+' / 4　'+tasks[stage];
  $('status').textContent='装甲　'+hp+' / 5　｜　'+(cooldown>0?'装填中':'就绪');
- $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　'+(stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
+ $('dashboard').textContent=Math.round(Math.abs(speed)*3.6)+' km/h　｜　炮管 '+(player.gun.rotation.x/rad).toFixed(1)+'°　｜　'+(stage===0?'砖靶 '+walls.filter(w=>!w.alive).length+' / 3':stage===2?'守卫 '+enemies.filter(e=>e.hp>0).length:'山道试炼');
  sun.position.set(p.x-28,p.y+55,p.z+18);sun.target.position.copy(p);
 }
 const canvas=renderer.domElement;
@@ -241,4 +251,5 @@ function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMa
 resize();addEventListener('resize',resize);
 let last=performance.now(),acc=0;
 renderer.setAnimationLoop(now=>{acc+=Math.max(0,Math.min(.12,(now-last)/1000));last=now;while(acc>=dt){tick();acc-=dt}renderer.render(scene,camera)});
+
 
