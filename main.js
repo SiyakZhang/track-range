@@ -193,6 +193,7 @@ const effects=createEffects(scene,ground,sound);
 const shells=[];
 const playerShotSpeed=186, enemyShotSpeed=58;
 const shellGeo=new T.LatheGeometry([[0,-.21],[.068,-.21],[.075,-.13],[.067,.095],[.04,.17],[0,.23]].map(([x,y])=>new T.Vector2(x,y)),12);
+const bombGeometry=new T.SphereGeometry(.26,10,8);bombGeometry.scale(.88,1.5,.88);
 const tracerGeometry=new T.CylinderGeometry(.019,.004,1.25,8);
 const tracerMaterial=new T.MeshBasicMaterial({color:0xffdf9a,transparent:true,opacity:.73,depthWrite:false});
 const reloadSeconds=2;
@@ -204,19 +205,17 @@ const arcade=defense?createArcade({scene,ground,box,canSee:(origin,e,owner)=>{
  const delta=e.model.root.position.clone().sub(origin),range=delta.length();
  const hit=world.castRay(new R.Ray(origin,delta.normalize()),range+1,true,undefined,undefined,undefined,owner.rigid);
  return hit?.collider.parent()?.handle===e.model.rigid?.handle;
-},launch:(origin,enemy,owner)=>{
- const aim=enemy.model.root.position.clone().sub(origin).normalize();
- const obj=mesh(tracerGeometry,0xffcd78,...origin.toArray());obj.scale.set(2,.45,2);
- obj.quaternion.setFromUnitVectors(v(0,1,0),aim);
- shells.push({obj,velocity:aim.clone().multiplyScalar(60),friendly:true,drone:true,source:owner,life:1.6});
- effects.droneFlash(origin,aim);notifyFx('droneFlash',origin,aim);
+},launch:(origin,owner)=>{
+ const drop=origin.clone();drop.y-=.5;
+ const obj=mesh(bombGeometry,0xa37342,...drop.toArray());
+ shells.push({obj,velocity:v(0,-2,0),friendly:true,drone:true,source:owner,life:4});
 },repair:i=>{if(i===0)hp=Math.min(playerMaxHp,hp+3);else peerHp=Math.min(playerMaxHp,peerHp+3)}}):null;
 const foot=defense?createInfantry(scene,box,ground,(a,b)=>{
  const delta=b.clone().sub(a),range=delta.length();
  return range<48&&!world.castRay(new R.Ray(a,delta.normalize()),range,true);
 },(x,z)=>!obstacles.some(b=>Math.abs(b.x-x)<b.w/2+.35&&Math.abs(b.z-z)<b.d/2+.35)&&
  !walls.some(w=>w.alive&&Math.abs(w.group.position.x-x)<w.w/2+.35&&Math.abs(w.group.position.z-z)<w.d/2+.35),
- (a,b)=>{effects.smallArms(a,b);notifyFx('smallArms',a,b)}):null;
+ (a,b)=>{effects.smallArms(a,b);notifyFx('smallArms',a,b)},(p,x,z)=>navigate.route(p,x,z)):null;
 let defensePress=0,peerPress=0;
 function setArcadeHud(label){
  const hud=$('arcadeHud');hud.textContent=label;
@@ -275,7 +274,7 @@ function destroyVehicle(model){
 }
 function projectiles(){
  for(let i=shells.length-1;i>=0;i--){
-  const s=shells[i],p=s.obj.position;if(!s.drone)s.velocity.y-=3*dt;
+  const s=shells[i],p=s.obj.position;s.velocity.y-=(s.drone?20:3)*dt;
   const delta=s.velocity.clone().multiplyScalar(dt);
   // A short game-space margin lets the successful parry burst clear the hull.
   if(!s.friendly&&arcade){
@@ -292,7 +291,10 @@ function projectiles(){
   }
   const hit=world.castRayAndGetNormal(new R.Ray(p,delta.clone().normalize()),delta.length(),true,undefined,undefined,undefined,s.source?.rigid);
   const footHit=foot?.strike(p,delta.clone().normalize(),hit?.timeOfImpact??delta.length());
-  if(footHit!=null){scene.remove(s.obj);shells.splice(i,1);continue}
+  if(footHit!=null){
+   p.addScaledVector(delta.clone().normalize(),footHit);
+   foot.blast(p);effects.impact(p);notifyFx('impact',p);
+   scene.remove(s.obj);shells.splice(i,1);continue}
   if(hit){
    p.addScaledVector(delta.clone().normalize(),hit.timeOfImpact);
    const handle=hit.collider.handle,owner=hit.collider.parent()?.handle,hitPlayer=owner===body.handle;
@@ -300,6 +302,7 @@ function projectiles(){
     baseHp=Math.max(0,baseHp-1);hitNotice='前哨正在受击';noticeUntil=t+2.5;
     if(!baseHp)finish(false);
    }
+   foot?.blast(p.clone().addScaledVector(hit.normal,.12));
    const wall=walls.find(w=>w.alive&&w.collider.handle===handle);
    if(wall){
     if(defense){const center=wall.group.position.clone().add(v(0,wall.group.children[0].scale.y*.48,0));effects.rubble(center);notifyFx('rubble',center)}
@@ -455,14 +458,18 @@ function practiceImpact(muzzle,bore,rigid){
  }
  return null;
 }
+function sightDepth(eye,dir,rigid){
+ const hit=world.castRay(new R.Ray(eye,dir),145,true,undefined,undefined,undefined,rigid);
+ return foot?.rayHit(eye,dir,hit?.timeOfImpact??145)?.distance??hit?.timeOfImpact;
+}
 function aim(){
  const p=player.root.position;
  const dir=v(-Math.sin(heading)*Math.cos(elevation),Math.sin(elevation),-Math.cos(heading)*Math.cos(elevation));
  cameraAnchor.lerp(p,1-Math.exp(-dt*8));
  camera.position.copy(cameraAnchor).add(v(Math.sin(heading)*8,4.2,Math.cos(heading)*8));
  camera.lookAt(camera.position.clone().add(dir));camera.updateMatrixWorld();
- const hit=world.castRay(new R.Ray(camera.position,dir),145,true,undefined,undefined,undefined,body);
- const aimPoint=camera.position.clone().addScaledVector(dir,hit?.timeOfImpact??110);
+ const sight=sightDepth(camera.position,dir,body);
+ const aimPoint=camera.position.clone().addScaledVector(dir,sight??110);
  const origin=player.gun.getWorldPosition(v());
  leadPoint=null;
  if(locked&&!spotted(player,locked))locked=null;
@@ -474,7 +481,7 @@ function aim(){
  if(fire&&!blocked&&cooldown<=0){shot(muzzle,bore.clone(),true);cooldown=reloadSeconds}
  const impact=!defense&&stage===0?practiceImpact(muzzle,bore,body):null;
  if(impact)place('impact',impact);else $('impact').hidden=true;
- place('bore',muzzle.addScaledVector(bore,Math.max(6,hit?.timeOfImpact??60)));
+ place('bore',muzzle.addScaledVector(bore,Math.max(6,sight??60)));
  if(leadPoint)place('lead',leadPoint);else $('lead').hidden=true;
 }
 function place(id,point){const p=point.clone().project(camera),el=$(id);el.hidden=p.z>1||p.z< -1;el.style.left=(p.x+1)*50+'%';el.style.top=(1-p.y)*50+'%'}
@@ -655,13 +662,13 @@ function peerAim(){
  peerAnchor.lerp(m.root.position,1-Math.exp(-dt*8));
  const dir=v(-Math.sin(c.heading)*Math.cos(c.elevation),Math.sin(c.elevation),-Math.cos(c.heading)*Math.cos(c.elevation));
  const eye=peerAnchor.clone().add(v(Math.sin(c.heading)*8,4.2,Math.cos(c.heading)*8));
- const hit=world.castRay(new R.Ray(eye,dir),145,true,undefined,undefined,undefined,m.rigid);
+ const sight=sightDepth(eye,dir,m.rigid);
  const origin=m.gun.getWorldPosition(v());
- const local=eye.addScaledVector(dir,hit?.timeOfImpact??110).sub(origin).normalize().applyQuaternion(m.root.quaternion.clone().invert());
+ const local=eye.addScaledVector(dir,sight??110).sub(origin).normalize().applyQuaternion(m.root.quaternion.clone().invert());
  turnBarrel(Math.atan2(-local.x,-local.z),T.MathUtils.clamp(Math.asin(local.y),-.32,.64),m,c.yaw,c.pitch);
  const bore=v(0,0,-1).applyQuaternion(m.gun.getWorldQuaternion(new T.Quaternion()));
  const muzzle=m.gun.localToWorld(v(0,0,-barrelLength));
- peerMarker=muzzle.clone().addScaledVector(bore,Math.max(6,hit?.timeOfImpact??60)).toArray();
+ peerMarker=muzzle.clone().addScaledVector(bore,Math.max(6,sight??60)).toArray();
  peerImpact=(!defense&&stage===0?practiceImpact(muzzle,bore,m.rigid):null)?.toArray()??null;
  if(c.fire&&t-lastInput<.6&&!peerBlocked&&peerCooldown<1e-6){
   shot(muzzle,bore,true,m);peerCooldown=reloadSeconds;
@@ -700,7 +707,7 @@ function receiveState(s){
  }
  copyPose(player,s.host);copyPose(buddy,s.peer);
  if(foot&&s.infantry)foot.receive(s.infantry,s.arcade.t);
- if(arcade&&s.arcade){arcade.receive(s.arcade,[player,buddy]);setArcadeHud(s.arcadeHud)}
+ if(arcade&&s.arcade){arcade.receive(s.arcade);setArcadeHud(s.arcadeHud)}
  s.friends.forEach((data,i)=>{if(!allies[i])spawnEnemy(0,24,i,true);allies[i].hp=data?.[4]??0;copyPose(allies[i].model,data)});
  s.targets.forEach((data,i)=>{
   if(!enemies[i])spawnEnemy(0,-65,i);
@@ -709,13 +716,13 @@ function receiveState(s){
  s.walls.forEach((alive,i)=>{walls[i].group.visible=alive});
  s.rounds.forEach(([p,q,drone],i)=>{
   if(!guestRounds[i])guestRounds.push(mesh(shellGeo,0xa78b62,0,0,0));
-  const round=guestRounds[i];round.geometry=drone?tracerGeometry:shellGeo;round.material=mat(drone?0xffcd78:0xa78b62);round.scale.set(drone?2:1,drone?.45:1,drone?2:1);
+  const round=guestRounds[i];round.geometry=drone?bombGeometry:shellGeo;round.material=mat(drone?0xa37342:0xa78b62);
   round.position.fromArray(p);guestRounds[i].quaternion.fromArray(q);
  });
  while(guestRounds.length>s.rounds.length)guestRounds.pop().removeFromParent();
  for(const [kind,p,d] of s.events){
   if(kind==='shot')effects.flash(v().fromArray(p),v().fromArray(d));
-  if(kind==='parry'||kind==='droneFlash')effects[kind](v().fromArray(p),v().fromArray(d));
+  if(kind==='parry')effects.parry(v().fromArray(p),v().fromArray(d));
   if(kind==='smallArms')effects.smallArms(v().fromArray(p),v().fromArray(d));
   if(kind==='rubble')effects.rubble(v().fromArray(p));
   if(kind==='impact')effects.impact(v().fromArray(p));

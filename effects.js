@@ -171,10 +171,7 @@ export function createEffects(scene,ground,sound){
    if(n%3===0)puff(p,velocity.clone().multiplyScalar(.23),.58,.6+Math.random()*.36,0x928b7f);
   }
  }
- function droneFlash(p,dir){
-  puff(p,dir.clone().multiplyScalar(2),.48,.11,0xffd193,true);
-  puff(p,dir.clone(),.25,.32,0xa5a19a);
- }
+
  function damageSmoke(model,fraction,dt){
   model.smokeDelay=(model.smokeDelay??0)-dt;
   if(model.smokeDelay>0)return;
@@ -188,5 +185,5 @@ export function createEffects(scene,ground,sound){
   tracer.position.copy(start).lerp(end,.5);tracer.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.clone().normalize());tracer.scale.y=delta.length();
   scene.add(tracer);traces.push({obj:tracer,age:0,duration:.065});
  }
- return {smallArms,damageSmoke,impact,wreck,update,rubble,parry,droneFlash,flash:blast};
+ return {smallArms,damageSmoke,impact,wreck,update,rubble,parry,flash:blast};
 }

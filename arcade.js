@@ -69,13 +69,20 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
   }
   scene.add(group);group.visible=false;return group;
  });
- function show(i,model,on,t,age){
+ function show(i,model,on,t,age,target){
   const drone=drones[i],wasVisible=drone.visible;drone.visible=!!model&&on;
   if(!drone.visible)return;
   const lift=T.MathUtils.smoothstep(age,0,1.4);
   const dest=new T.Vector3((i?-2:2)*lift,1.05+lift*(5.80+.16*Math.sin(t*2)),1.3).applyQuaternion(model.root.quaternion).add(model.root.position);
   const elapsed=Math.max(0,t-(drone.userData.time??t));drone.userData.time=t;
-  if(wasVisible)drone.position.lerp(dest,1-Math.exp(-elapsed*4));else drone.position.copy(dest);
+  if(age>=1.4){
+   if(target)dest.copy(target.model.root.position);
+   // Cruise above the tallest cover in this level before crossing its footprint.
+   dest.y=ground(dest.z)+18;
+   const move=dest.clone().sub(drone.position);
+   if(drone.position.y<ground(drone.position.z)+14){move.x=0;move.z=0}
+   drone.position.add(move.clampLength(0,elapsed*12));
+  }else if(wasVisible)drone.position.lerp(dest,1-Math.exp(-elapsed*4));else drone.position.copy(dest);
   drone.rotation.z=T.MathUtils.clamp((drone.position.x-dest.x)*.16,-.23,.23);
   drone.rotation.x=T.MathUtils.clamp((dest.z-drone.position.z)*.16,-.23,.23);
   drone.userData.rotors.forEach((r,n)=>r.rotation.y=t*(n%2?46:-49));
@@ -91,11 +98,21 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
     else if(item.kind==='helmet'){c.helmet=t+7;c.notice='拾取护盾'}
     else{if(c.drone<=t){c.liftoff=t;c.next=t+1.6}c.drone=t+48;c.notice='无人机已升空'}
    }
-   show(i,model,c.drone>t,t,t-(c.liftoff??t));
-   if(c.drone>t&&t>=c.next){
-    let nearest=null,dist=68**2;
-    for(const e of enemies){if(e.hp<=0)continue;const d=e.model.root.position.distanceToSquared(drones[i].position);if(d<dist&&canSee(drones[i].position,e,model)){nearest=e;dist=d}}
-    if(nearest){launch(drones[i].position,nearest,model);c.next=t+1.35}
+   const active=c.drone>t;
+   if(!active||!c.target?.hp||c.target.model.root.position.distanceToSquared(p)>68**2)c.target=null;
+   if(active&&!c.target&&t-c.liftoff>=1.4){
+    let nearest=68**2;
+    for(const enemy of enemies){
+     const d=enemy.model.root.position.distanceToSquared(p);
+     if(enemy.hp>0&&d<nearest){nearest=d;c.target=enemy}
+    }
+   }
+   show(i,model,active,t,t-(c.liftoff??t),c.target);
+   if(c.target&&t>=c.next){
+    const origin=drones[i].position,below=c.target.model.root.position;
+    if(Math.hypot(origin.x-below.x,origin.z-below.z)<1&&origin.y>below.y+10&&canSee(origin,c.target,model)){
+     launch(origin,model);c.next=t+1.8;
+    }
    }
   }
  }
@@ -109,7 +126,14 @@ export function createArcade({scene,ground,box,launch,repair,canSee}){
   const c=crews[i],left=end=>Math.ceil(end-t)+'秒';
   return [warn?'⚠ 来弹预警':'',c.active>t?'主动防御已展开':c.ready>t?'主动防御 '+left(c.ready):'E 主动防御',grass?'草丛内':'',c.helmet>t?'护盾 '+left(c.helmet):'',c.drone>t?'无人机 '+left(c.drone):'',c.until>t?c.notice:''].filter(Boolean).join(' · ');
  }
- function snapshot(t){return {t,items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible),flightAge:crews.map(c=>t-(c.liftoff??t))}}
- function receive(s,models){items.forEach((a,i)=>a.marker.visible=s.items[i]);models.forEach((m,i)=>show(i,m,s.drones[i],s.t,s.flightAge[i]))}
+ function snapshot(t){return {t,items:items.map(a=>a.marker.visible),drones:drones.map(a=>a.visible),poses:drones.map(d=>[...d.position.toArray(),d.rotation.x,d.rotation.z])}}
+ function receive(s){
+  items.forEach((a,i)=>a.marker.visible=s.items[i]);
+  drones.forEach((d,i)=>{
+   d.visible=s.drones[i];if(!d.visible)return;
+   const pose=s.poses[i];d.position.fromArray(pose);d.rotation.set(pose[3],0,pose[4]);
+   d.userData.rotors.forEach((r,n)=>r.rotation.y=s.t*(n%2?46:-49));
+  });
+ }
  return {parryReady:(i,t)=>crews[i].active>t,update,activate,protect,hud,snapshot,receive,resetPeer(){crews[1]=fresh()}};
 }

@@ -89,19 +89,41 @@ function fixture(){
    for(let n=0;n<450;n++)turnBarrel(Math.PI,0);
    return {shot:a.hp,crushed:b.hp,grass:inGrass(player.root.position.x,player.root.position.z),yaw:player.turret.rotation.y,blocked};
   },
+  infantryBattle(){
+   world.step();
+   const u=foot.troops[0],p=u.root.position.clone();
+   shot(p.clone().add(v(1.6,3,0)),v(0,-1,0),true,null);
+   for(let i=0;i<4;i++)projectiles();
+   const splashKill=!u.hp;
+   // Open the middle lane with normal projectiles, then simulate two minutes.
+   for(const wall of dividerWalls.filter(w=>Math.abs(w.group.position.x)<=8)){
+    shot(wall.group.position.clone().add(v(0,2,6)),v(0,0,-1),true,null);projectiles();
+   }
+   let first=0,last=0,respawned=false;
+   const fx=effects.smallArms;effects.smallArms=(a,b)=>{if(t<60)first++;else last++;fx(a,b)};
+   for(let n=1;n<=7200;n++){
+    t=n*dt;foot.update(t,dt,[]);effects.update(dt);
+    if(u.hp>0)respawned=true;
+   }
+   return {splashKill,respawned,first,last};
+  },
   callSupport(){nextSupport=t;defenseMission()},
   droneSortie(){
    body.setTranslation(v(8,1,16),true);spawnEnemy(-32,24,0);world.step();syncVehicle(player);
    const enemy=enemies[0],drone=scene.children.find(o=>o.userData.rotors);
    let launchHeight=null,launchFrame=-1,hitFrame=-1;
-   const flash=effects.droneFlash;effects.droneFlash=(p,d)=>{launchHeight=p.y;return flash(p,d)};
+   let offset=null;
    arcade.update(0,[player,null],enemies);const deck=drone.position.y;
-   for(let frame=1;frame<=180;frame++){
+   for(let frame=1;frame<=650;frame++){
     t=frame*dt;arcade.update(t,[player,null],enemies);
-    if(launchHeight!==null&&launchFrame<0)launchFrame=frame;
+    const bomb=shells.find(s=>s.drone);
+    if(bomb&&launchFrame<0){
+     launchFrame=frame;launchHeight=bomb.obj.position.y;
+     const p=enemy.model.root.position;offset=Math.hypot(bomb.obj.position.x-p.x,bomb.obj.position.z-p.z);
+    }
     projectiles();if(enemy.hp<2){hitFrame=frame;break}
    }
-   return {deck,launchHeight,launchFrame,hitFrame};
+   return {deck,launchHeight,launchFrame,hitFrame,offset};
   },
   aimTrial(){
    const shooter=enemies[0],m=shooter.model;
@@ -186,6 +208,12 @@ test('LAN crew and defense objectives',async t=>{
    assert.equal(state.shot,0);assert.equal(state.crushed,0);assert.ok(state.grass&&!state.blocked&&Math.abs(state.yaw)>3,JSON.stringify(state));
    await h.close();
   });
+  await t.test('nearby shell bursts defeat infantry and both minutes have firefights',async()=>{
+   const h=await open(origin+'?level=defense');
+   const result=await h.evaluate(()=>window.probe.infantryBattle());
+   assert.ok(result.splashKill&&result.respawned&&result.first>0&&result.last>0,JSON.stringify(result));
+   await h.close();
+  });
   await t.test('mid-session join, second driver, shared waves and victory',async()=>{
    const h=await open(origin+'?level=defense');await step(h,150);
    await h.locator('#hostRoom').click();await h.waitForFunction(()=>document.querySelector('#invite').value);
@@ -242,7 +270,7 @@ test('LAN crew and defense objectives',async t=>{
   });
   await t.test('drone lifts off before firing and its round takes time to hit',async()=>{
    const h=await open(origin+'?level=defense');const flight=await h.evaluate(()=>window.probe.droneSortie());
-   assert.ok(flight.launchHeight-flight.deck>1.8&&flight.launchFrame>=90&&flight.hitFrame>flight.launchFrame,JSON.stringify(flight));await h.close();
+   assert.ok(flight.offset<1&&flight.launchHeight-flight.deck>10&&flight.launchFrame>120&&flight.hitFrame>flight.launchFrame+30,JSON.stringify(flight));await h.close();
   });
   await t.test('AI fires both hits and physical misses, and smoke stops after repair',async()=>{
    const h=await open(origin+'?level=trial');
